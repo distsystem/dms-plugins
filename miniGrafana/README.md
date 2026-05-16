@@ -122,6 +122,7 @@ Used by `stat` panels to collapse the time series into a single displayed number
 
 ## Known blind spots
 
-- **Docker containers are not visible** to `podman_container_*` metrics. The bundled `Top CPU` panel only covers the 18 podman containers; the one docker container (`hive-control-plane` in our stack) is invisible. cAdvisor in rootless podman can't reach docker's system slice. Run a system-scope cAdvisor or add a `docker stats` side-channel if you need it.
+- **Per-docker-container CPU/mem is not visible.** `dockerd`'s own prometheus endpoint (see `dotfiles/system/docker/daemon.json` and `containers/systemd/observability/scrape.yaml`) gives us daemon-level totals — `engine_daemon_container_states_containers{state="running|paused|stopped"}` — but it does not break those down by container. cAdvisor running inside rootless podman cannot reach docker's `system.slice/docker-*.scope` cgroups either. Running a second, system-scope cAdvisor would close this gap; we chose not to.
+- **Podman side is fully covered** via `podman_container_*` + `podman_container_info` join, so the `Top CPU (podman)` list and per-container drilldowns work for the 18 quadlet containers but only show podman.
 - **Sparkline shows raw scale**, not Theme color-scaled by value — heavy traffic uses the same hue as idle.
-- **List panel layout** is intentionally minimal: label + value, no inline bars (bars overlap labels at popout density).
+- **List panel layout** uses a thin progress underline rather than an inline overlay bar — overlay collided with label text at popout density.

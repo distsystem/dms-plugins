@@ -61,11 +61,11 @@
             ]
         },
         {
-            "name": "Containers (podman)",
+            "name": "Containers",
             "panels": [
                 {
                     "type": "stat",
-                    "title": "Running",
+                    "title": "Podman Running",
                     "query": "count(podman_container_state == 2)",
                     "decimals": 0,
                     "reduceFunc": "lastNotNull",
@@ -73,7 +73,15 @@
                 },
                 {
                     "type": "stat",
-                    "title": "Total CPU",
+                    "title": "Docker Running",
+                    "query": "sum(engine_daemon_container_states_containers{state=\"running\"})",
+                    "decimals": 0,
+                    "reduceFunc": "lastNotNull",
+                    "color": "secondary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Podman CPU",
                     "query": "sum(rate(podman_container_cpu_seconds_total[1m])) * 1000",
                     "unit": "mC",
                     "decimals": 0,
@@ -82,7 +90,7 @@
                 },
                 {
                     "type": "list",
-                    "title": "Top CPU",
+                    "title": "Top CPU (podman)",
                     "query": "topk(5, sum by (id) (rate(podman_container_cpu_seconds_total[1m])) * on(id) group_left(name) podman_container_info) * 1000",
                     "instant": true,
                     "labelField": "name",

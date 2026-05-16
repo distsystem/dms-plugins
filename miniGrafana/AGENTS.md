@@ -46,5 +46,6 @@ If the new type needs a different fetch (e.g. heatmap → multi-series `query_ra
 ## Things that look odd but are intentional
 
 - The `panels.example.json` fallback is not a deep copy — it's read live from disk too. If a user wants to revert from a broken `panels.json`, deleting the user file is enough; the example reloads automatically.
-- `list` panels intentionally omit the inline value bar — at popout density (240px column, 22px row) the bar overlaps the label and hurts readability more than it helps comparison.
+- `list` rows show the proportional bar as a 2px underline below the row, not as an overlay behind the label. The overlay variant collided with the label `StyledText`; the underline keeps the visual comparison without fighting text.
 - `Running` panel (count) renders a placeholder sparkline dash because the underlying `count()` series collapses to one point per scrape; this is correct behaviour, not a bug.
+- Docker per-container CPU/mem is intentionally not in the example. Docker daemon metrics on `:9323` (via `dotfiles/system/docker/daemon.json` + `containers/systemd/observability/scrape.yaml`) only expose daemon-level `engine_daemon_container_states_containers{state}` — `Docker Running` panel uses that. Adding per-container would require system-scope cAdvisor (deliberately not done).
