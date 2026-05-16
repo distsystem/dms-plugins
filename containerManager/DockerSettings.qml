@@ -9,7 +9,7 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: "Docker Manager Settings"
+        text: "Container Manager Settings"
         font.pixelSize: Theme.fontSizeLarge
         font.weight: Font.Bold
         color: Theme.surfaceText
@@ -17,7 +17,7 @@ PluginSettings {
 
     StyledText {
         width: parent.width
-        text: "Configure how Docker containers are monitored and managed from your bar."
+        text: "Configure how containers are monitored and managed from your bar. Terminals open via xdg-terminal-exec — set the default in DMS Settings → Default Apps."
         font.pixelSize: Theme.fontSizeSmall
         color: Theme.surfaceVariantText
         wrapMode: Text.WordWrap
@@ -26,7 +26,7 @@ PluginSettings {
     StringSetting {
         settingKey: "dockerBinary"
         label: "Container Runtime Binaries"
-        description: "Comma-separated list of container runtime binaries to monitor (e.g., 'docker', 'podman', or 'docker,podman' to show both)."
+        description: "Comma-separated list of container runtime binaries to monitor (e.g. 'docker', 'podman', or 'docker,podman' to show both)."
         defaultValue: DockerService.defaults.dockerBinary
         placeholder: "docker,podman"
     }
@@ -34,7 +34,7 @@ PluginSettings {
     SliderSetting {
         settingKey: "debounceDelay"
         label: "Debounce Delay"
-        description: "Delay before refreshing container list after Docker events (prevents excessive updates during rapid changes)."
+        description: "Delay before refreshing the container list after runtime events (prevents excessive updates during rapid changes)."
         defaultValue: DockerService.defaults.debounceDelay
         minimum: 100
         maximum: 2000
@@ -43,17 +43,9 @@ PluginSettings {
     }
 
     StringSetting {
-        settingKey: "terminalApp"
-        label: "Terminal Application"
-        description: "Command used to launch terminal windows for exec and logs."
-        defaultValue: DockerService.defaults.terminalApp
-        placeholder: DockerService.defaults.terminalApp
-    }
-
-    StringSetting {
         settingKey: "shellPath"
         label: "Shell Path"
-        description: "Shell to use when executing commands in containers (note: many containers will only have /bin/sh installed.)"
+        description: "Shell to invoke when executing into a container (most images only ship /bin/sh)."
         defaultValue: DockerService.defaults.shellPath
         placeholder: DockerService.defaults.shellPath
     }
@@ -68,7 +60,7 @@ PluginSettings {
     ToggleSetting {
         settingKey: "autoScrollOnExpand"
         label: "Auto-scroll on Expand"
-        description: "Automatically scroll to show expanded content when expanding containers or projects (smoothly follows the expansion animation)."
+        description: "Smoothly scroll to keep action buttons visible while a container or project expands."
         defaultValue: true
     }
 }

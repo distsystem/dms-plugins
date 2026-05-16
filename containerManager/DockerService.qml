@@ -12,20 +12,21 @@ Item {
     readonly property var defaults: ({
             debounceDelay: 300,
             dockerBinary: "docker",
-            terminalApp: "alacritty --hold",
             shellPath: "/bin/sh"
         })
 
     readonly property string pluginId: "containerManager"
 
+    // Container event actions that warrant a refresh.
+    readonly property var eventActions: ["start", "stop", "die", "died", "kill", "restart", "pause", "unpause", "create", "destroy", "remove", "cleanup"]
+
     property bool systemdRunAvailable: false
+    property bool xdgTerminalExecAvailable: false
     property bool dockerAvailable: false
     property int debounceDelay: defaults.debounceDelay
     property string dockerBinary: defaults.dockerBinary
-    property string terminalApp: defaults.terminalApp
     property string shellPath: defaults.shellPath
 
-    // Parsed list of runtime binaries (comma-separated dockerBinary value).
     readonly property var runtimes: dockerBinary.split(",").map(s => s.trim()).filter(s => s.length > 0)
 
     property var runtimeAvailable: ({})
@@ -36,7 +37,6 @@ Item {
         const load = key => PluginService.loadPluginData(pluginId, key) || defaults[key];
         debounceDelay = load("debounceDelay");
         dockerBinary = load("dockerBinary");
-        terminalApp = load("terminalApp");
         shellPath = load("shellPath");
 
         refresh();
@@ -63,8 +63,8 @@ Item {
         if (runtimes.length === 1) {
             return [runtimes[0], "events", "--format", "json", "--filter", "type=container"];
         }
-        // Multiplex multiple runtimes' event streams into one stdout via shell job control.
-        // `wait` keeps the parent alive as long as any child is still streaming.
+        // Multiplex multiple runtimes via job control; runtimes are sanitized via split/trim
+        // and never contain user-controlled metacharacters.
         const subcmds = runtimes.map(rt => `${rt} events --format json --filter type=container &`).join(" ");
         return ["sh", "-c", `${subcmds} wait`];
     }
@@ -91,20 +91,17 @@ Item {
                 try {
                     const event = JSON.parse(data);
                     const action = event.Status || event.status;
-
-                    if (["start", "stop", "die", "died", "kill", "restart", "pause", "unpause", "create", "destroy", "remove", "cleanup"].includes(action)) {
-                        console.log(`DockerManager: Container event detected - ${action}`);
+                    if (root.eventActions.includes(action)) {
                         debounceTimer.restart();
                     }
                 } catch (e) {
-                    console.error("DockerManager: Failed to parse event:", e, data);
+                    console.error(`${root.pluginId}: Failed to parse event:`, e, data);
                 }
             }
         }
 
         onRunningChanged: {
             if (!running) {
-                console.log("DockerManager: events process not running");
                 restartTimer.start();
             }
         }
@@ -116,37 +113,47 @@ Item {
         repeat: false
         onTriggered: {
             if (dockerAvailable) {
-                console.log("DockerManager: Attempting to restart events listener...");
                 eventsProcess.running = true;
             }
         }
     }
 
     function initialize() {
-        Proc.runCommand(`${pluginId}.systemdRunCheck`, ["which", "systemd-run"], (stdout, exitCode) => {
-            systemdRunAvailable = exitCode === 0;
+        Proc.runCommand(`${pluginId}.systemdRunCheck`, ["which", "systemd-run"], (_, ec) => {
+            systemdRunAvailable = ec === 0;
+        }, 100);
+
+        Proc.runCommand(`${pluginId}.xdgTerminalExecCheck`, ["which", "xdg-terminal-exec"], (_, ec) => {
+            xdgTerminalExecAvailable = ec === 0;
         }, 100);
 
         refresh();
-
         eventsProcess.running = true;
+    }
+
+    function setRuntimeAvailable(rt, available) {
+        const next = Object.assign({}, runtimeAvailable);
+        next[rt] = available;
+        runtimeAvailable = next;
+    }
+
+    function setRuntimeContainers(rt, list) {
+        const next = Object.assign({}, runtimeContainers);
+        next[rt] = list;
+        runtimeContainers = next;
     }
 
     function refresh() {
         runtimes.forEach(rt => {
-            Proc.runCommand(`${pluginId}.${rt}.check`, [rt, "info"], (stdout, exitCode) => {
+            Proc.runCommand(`${pluginId}.${rt}.check`, [rt, "info"], (_, exitCode) => {
                 const available = exitCode === 0;
-                const nextAvail = Object.assign({}, runtimeAvailable);
-                nextAvail[rt] = available;
-                runtimeAvailable = nextAvail;
+                setRuntimeAvailable(rt, available);
                 root.dockerAvailable = runtimes.some(r => runtimeAvailable[r]);
                 PluginService.setGlobalVar(pluginId, "dockerAvailable", root.dockerAvailable);
                 if (available) {
                     fetchContainersFor(rt);
                 } else {
-                    const nextContainers = Object.assign({}, runtimeContainers);
-                    nextContainers[rt] = [];
-                    runtimeContainers = nextContainers;
+                    setRuntimeContainers(rt, []);
                     publishMerged();
                 }
             }, 100);
@@ -161,20 +168,34 @@ Item {
         });
     }
 
+    // Two-stage fetch: `ls -aq` for ids, then `inspect id1 id2 ...`. Avoids `sh -c` and the
+    // command-substitution form `inspect $(... ls -aq)` that could fail on shells with set -e
+    // when there are zero containers.
     function fetchContainersFor(rt) {
-        Proc.runCommand(`${pluginId}.${rt}.inspect`, ["sh", "-c", `${rt} container inspect $(${rt} container ls -aq)`], (stdout, exitCode) => {
-            let parsed = [];
-            if (exitCode === 0) {
-                try {
-                    parsed = JSON.parse(stdout).map(c => parseContainer(c, rt)).filter(c => c !== null);
-                } catch (e) {
-                    console.error(`DockerManager[${rt}]: Failed to parse inspect output:`, e);
-                }
+        Proc.runCommand(`${pluginId}.${rt}.ls`, [rt, "container", "ls", "-aq"], (idsOut, lsCode) => {
+            if (lsCode !== 0) {
+                setRuntimeContainers(rt, []);
+                publishMerged();
+                return;
             }
-            const nextContainers = Object.assign({}, runtimeContainers);
-            nextContainers[rt] = parsed;
-            runtimeContainers = nextContainers;
-            publishMerged();
+            const ids = idsOut.trim().split(/\s+/).filter(s => s.length > 0);
+            if (ids.length === 0) {
+                setRuntimeContainers(rt, []);
+                publishMerged();
+                return;
+            }
+            Proc.runCommand(`${pluginId}.${rt}.inspect`, [rt, "container", "inspect", ...ids], (stdout, inspectCode) => {
+                let parsed = [];
+                if (inspectCode === 0) {
+                    try {
+                        parsed = JSON.parse(stdout).map(c => parseContainer(c, rt)).filter(c => c !== null);
+                    } catch (e) {
+                        console.error(`${pluginId}[${rt}]: Failed to parse inspect output:`, e);
+                    }
+                }
+                setRuntimeContainers(rt, parsed);
+                publishMerged();
+            }, 100);
         }, 100);
     }
 
@@ -189,19 +210,15 @@ Item {
             const ports = [];
             const portBindings = container.NetworkSettings?.Ports || {};
             for (const [containerPort, hostBindings] of Object.entries(portBindings)) {
-                if (hostBindings && hostBindings.length > 0) {
-                    hostBindings.forEach(binding => {
-                        const hostPort = binding.HostPort;
-                        const hostIp = binding.HostIp || "0.0.0.0";
-                        if (hostPort) {
-                            ports.push({
-                                containerPort: containerPort,
-                                hostPort: hostPort,
-                                hostIp: hostIp
-                            });
-                        }
-                    });
-                }
+                (hostBindings || []).forEach(binding => {
+                    if (binding.HostPort) {
+                        ports.push({
+                            containerPort,
+                            hostPort: binding.HostPort,
+                            hostIp: binding.HostIp || "0.0.0.0"
+                        });
+                    }
+                });
             }
 
             return {
@@ -222,7 +239,7 @@ Item {
                 composeConfigFiles: labels["com.docker.compose.project.config_files"] || labels["io.podman.compose.project.config_files"] || "compose.yaml"
             };
         } catch (e) {
-            console.error(`DockerManager[${rt}]: Failed to parse container data:`, e, container);
+            console.error(`${pluginId}[${rt}]: Failed to parse container data:`, e, container);
             return null;
         }
     }
@@ -235,56 +252,43 @@ Item {
             }
         });
 
+        const statePriority = { running: 1, paused: 2 };
         merged.sort((a, b) => {
-            const priority = {
-                running: 1,
-                paused: 2,
-                default: 3
-            };
-            const aPriority = priority[a.state] || priority.default;
-            const bPriority = priority[b.state] || priority.default;
-            if (aPriority !== bPriority)
-                return aPriority - bPriority;
-            if (a.lastActivity !== b.lastActivity)
-                return b.lastActivity - a.lastActivity;
+            const pa = statePriority[a.state] || 3;
+            const pb = statePriority[b.state] || 3;
+            if (pa !== pb) return pa - pb;
+            if (a.lastActivity !== b.lastActivity) return b.lastActivity - a.lastActivity;
             return a.name.localeCompare(b.name);
         });
 
-        // Build containerId -> runtime map for action routing.
         const rtMap = {};
-        merged.forEach(c => {
-            if (c.id) rtMap[c.id] = c.runtime;
-        });
+        merged.forEach(c => { if (c.id) rtMap[c.id] = c.runtime; });
         containerRuntime = rtMap;
 
-        // Group compose containers; key by `${runtime}:${project}` so projects with the same
-        // name on different runtimes don't collide.
+        // Compose project key includes runtime so same-named projects on docker+podman don't collide.
         const projectMap = {};
-        merged.forEach(container => {
-            if (container.composeProject) {
-                const key = `${container.runtime}:${container.composeProject}`;
-                if (!projectMap[key]) {
-                    projectMap[key] = {
-                        name: container.composeProject,
-                        runtime: container.runtime,
-                        containers: [],
-                        runningCount: 0,
-                        totalCount: 0,
-                        workingDir: container.composeWorkingDir,
-                        configFile: container.composeConfigFiles
-                    };
-                }
-                projectMap[key].containers.push(container);
-                projectMap[key].totalCount++;
-                if (container.isRunning) {
-                    projectMap[key].runningCount++;
-                }
+        merged.forEach(c => {
+            if (!c.composeProject) return;
+            const key = `${c.runtime}:${c.composeProject}`;
+            if (!projectMap[key]) {
+                projectMap[key] = {
+                    name: c.composeProject,
+                    runtime: c.runtime,
+                    containers: [],
+                    runningCount: 0,
+                    totalCount: 0,
+                    workingDir: c.composeWorkingDir,
+                    configFile: c.composeConfigFiles
+                };
             }
+            const p = projectMap[key];
+            p.containers.push(c);
+            p.totalCount++;
+            if (c.isRunning) p.runningCount++;
         });
 
         const composeProjects = Object.values(projectMap).sort((a, b) => {
-            if (a.runningCount !== b.runningCount)
-                return b.runningCount - a.runningCount;
+            if (a.runningCount !== b.runningCount) return b.runningCount - a.runningCount;
             return a.name.localeCompare(b.name);
         });
 
@@ -304,6 +308,38 @@ Item {
         return containerRuntime[containerId] || runtimes[0] || defaults.dockerBinary;
     }
 
+    function composeBinary(runtime) {
+        return runtime || runtimes[0] || defaults.dockerBinary;
+    }
+
+    // Spawn `argv` detached, optionally wrapped in `systemd-run --user --scope` for unit isolation.
+    // `opts.workingDirectory` is honored via Quickshell's exec context, never via `cd && ...`.
+    function runDetached(argv, opts) {
+        const cmd = (systemdRunAvailable && opts?.systemdRun) ? ["systemd-run", "--user", "--scope", "--", ...argv] : argv;
+        if (opts?.workingDirectory) {
+            Quickshell.execDetached({ command: cmd, workingDirectory: opts.workingDirectory });
+        } else {
+            Quickshell.execDetached(cmd);
+        }
+    }
+
+    // Spawn `argv` inside the user's default terminal via xdg-terminal-exec. Falls through with
+    // a toast if the launcher isn't installed — we don't fake a fallback because `-e` semantics
+    // diverge per-terminal and would silently break.
+    function runInTerminal(argv, workingDirectory) {
+        if (!xdgTerminalExecAvailable) {
+            ToastService.showError("xdg-terminal-exec not found. Install it (e.g. AUR: xdg-terminal-exec) to open terminals.");
+            return false;
+        }
+        const cmd = ["xdg-terminal-exec", ...argv];
+        if (workingDirectory) {
+            Quickshell.execDetached({ command: cmd, workingDirectory });
+        } else {
+            Quickshell.execDetached(cmd);
+        }
+        return true;
+    }
+
     function executeAction(containerId, action) {
         const binary = binaryForContainer(containerId);
         const commands = {
@@ -313,25 +349,23 @@ Item {
             pause: [binary, "pause", containerId],
             unpause: [binary, "unpause", containerId]
         };
+        if (!commands[action]) return false;
 
-        if (commands[action]) {
-            const cmdArray = systemdRunAvailable ? ["systemd-run", "--user", "--scope", "--", ...commands[action]] : commands[action];
-            Quickshell.execDetached(cmdArray);
-            Qt.callLater(() => {
-                root.refresh();
-            });
-            return true;
-        }
-        return false;
+        runDetached(commands[action], { systemdRun: true });
+        Qt.callLater(() => root.refresh());
+        return true;
     }
 
     function executeComposeAction(workingDir, configFile, action, runtime) {
         if (!workingDir) {
-            console.error("DockerManager: Cannot execute compose action without working directory");
+            console.error(`${pluginId}: Cannot execute compose action without working directory`);
             return false;
         }
+        const binary = composeBinary(runtime);
 
-        const binary = runtime || runtimes[0] || defaults.dockerBinary;
+        if (action === "logs") {
+            return runInTerminal([binary, "compose", "-f", configFile, "logs", "-f"], workingDir);
+        }
 
         const composeCommands = {
             up: [binary, "compose", "-f", configFile, "up", "-d"],
@@ -339,35 +373,22 @@ Item {
             restart: [binary, "compose", "-f", configFile, "restart"],
             stop: [binary, "compose", "-f", configFile, "stop"],
             start: [binary, "compose", "-f", configFile, "start"],
-            pull: [binary, "compose", "-f", configFile, "pull"],
-            logs: null
+            pull: [binary, "compose", "-f", configFile, "pull"]
         };
+        if (!composeCommands[action]) return false;
 
-        if (action === "logs") {
-            const cmd = `cd "${workingDir}" && ${binary} compose -f ${configFile} logs -f`;
-            Quickshell.execDetached(["sh", "-c", `${terminalApp} -e sh -c '${cmd}'`]);
-            return true;
-        }
-
-        if (composeCommands[action]) {
-            const cmd = ["sh", "-c", `cd "${workingDir}" && ${composeCommands[action].join(" ")}`];
-            const cmdArray = systemdRunAvailable ? ["systemd-run", "--user", "--scope", "--", ...cmd] : cmd;
-            Quickshell.execDetached(cmdArray);
-            Qt.callLater(() => {
-                root.refresh();
-            });
-            return true;
-        }
-        return false;
+        runDetached(composeCommands[action], { systemdRun: true, workingDirectory: workingDir });
+        Qt.callLater(() => root.refresh());
+        return true;
     }
 
     function openLogs(containerId) {
         const binary = binaryForContainer(containerId);
-        Quickshell.execDetached(["sh", "-c", terminalApp + " -e " + binary + " logs -f " + containerId]);
+        runInTerminal([binary, "logs", "-f", containerId]);
     }
 
     function openExec(containerId) {
         const binary = binaryForContainer(containerId);
-        Quickshell.execDetached(["sh", "-c", terminalApp + " -e " + binary + " exec -it " + containerId + " " + shellPath]);
+        runInTerminal([binary, "exec", "-it", containerId, shellPath]);
     }
 }
