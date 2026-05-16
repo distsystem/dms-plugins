@@ -1,0 +1,16 @@
+{
+    "id": "miniGrafana",
+    "name": "Mini Grafana",
+    "description": "Lightweight dashboard for VictoriaMetrics queries. Panels declared in panels.json, rendered as stat/sparkline/list cards. Requires the metricsHub plugin.",
+    "version": "0.1.0",
+    "author": "fecet",
+    "type": "widget",
+    "capabilities": ["dankbar-widget"],
+    "component": "./MiniGrafana.qml",
+    "icon": "monitoring",
+    "requires_dms": ">=0.3.0",
+    "permissions": [
+        "settings_read",
+        "settings_write"
+    ]
+}

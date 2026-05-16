@@ -1,0 +1,97 @@
+{
+    "window": 300,
+    "step": "30s",
+    "sections": [
+        {
+            "name": "System",
+            "panels": [
+                {
+                    "type": "stat",
+                    "title": "CPU",
+                    "query": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[1m])) * 100)",
+                    "unit": "%",
+                    "decimals": 1,
+                    "reduceFunc": "lastNotNull",
+                    "color": "primary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Memory",
+                    "query": "(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100",
+                    "unit": "%",
+                    "decimals": 1,
+                    "reduceFunc": "lastNotNull",
+                    "color": "primary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Disk /",
+                    "query": "(1 - node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{mountpoint=\"/\"}) * 100",
+                    "unit": "%",
+                    "decimals": 1,
+                    "reduceFunc": "lastNotNull",
+                    "color": "secondary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Load1",
+                    "query": "node_load1",
+                    "decimals": 2,
+                    "reduceFunc": "lastNotNull",
+                    "color": "secondary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Net Rx",
+                    "query": "sum(rate(node_network_receive_bytes_total{device!~\"lo|br-.*|docker.*\"}[1m]))",
+                    "unit": "B/s",
+                    "format": "bytesPerSec",
+                    "reduceFunc": "lastNotNull",
+                    "color": "tertiary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Net Tx",
+                    "query": "sum(rate(node_network_transmit_bytes_total{device!~\"lo|br-.*|docker.*\"}[1m]))",
+                    "unit": "B/s",
+                    "format": "bytesPerSec",
+                    "reduceFunc": "lastNotNull",
+                    "color": "tertiary"
+                }
+            ]
+        },
+        {
+            "name": "Containers (podman)",
+            "panels": [
+                {
+                    "type": "stat",
+                    "title": "Running",
+                    "query": "count(podman_container_state == 2)",
+                    "decimals": 0,
+                    "reduceFunc": "lastNotNull",
+                    "color": "primary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Total CPU",
+                    "query": "sum(rate(podman_container_cpu_seconds_total[1m])) * 1000",
+                    "unit": "mC",
+                    "decimals": 0,
+                    "reduceFunc": "lastNotNull",
+                    "color": "primary"
+                },
+                {
+                    "type": "list",
+                    "title": "Top CPU",
+                    "query": "topk(5, sum by (id) (rate(podman_container_cpu_seconds_total[1m])) * on(id) group_left(name) podman_container_info) * 1000",
+                    "instant": true,
+                    "labelField": "name",
+                    "limit": 5,
+                    "unit": "mC",
+                    "decimals": 0,
+                    "color": "primary"
+                }
+            ]
+        }
+    ]
+}

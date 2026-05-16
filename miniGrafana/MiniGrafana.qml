@@ -1,0 +1,362 @@
+/*
+ * miniGrafana — VictoriaMetrics dashboard widget for DMS.
+ *
+ * Panels are declared in ~/.config/DankMaterialShell/plugins/miniGrafana/panels.json
+ * (see panels.example.json for the schema). Each panel becomes one stat /
+ * sparkline / list card inside a 2-column grid grouped by section.
+ *
+ * Requires the `metricsHub` plugin to be enabled. Subscribes through
+ * metrics-client-kit so multiple panels with identical (query, window, step)
+ * tuples share one HTTP poll loop.
+ */
+import QtQuick
+import QtQuick.Layouts
+import Quickshell
+import Quickshell.Io
+import qs.Common
+import qs.Services
+import qs.Widgets
+import qs.Modules.Plugins
+import "lib/metrics-client-kit" as MK
+
+PluginComponent {
+    id: root
+
+    popoutWidth: 520
+    popoutHeight: 540
+
+    property MK.MetricsClient metricsClient: MK.MetricsClient {
+        requester: "miniGrafana"
+    }
+
+    property MK.Format fmt: MK.Format {}
+
+    // Parsed panels.json. Empty until FileView loads.
+    property var dashboard: ({ window: 300, step: "30s", sections: [] })
+
+    function _userConfigPath() {
+        const xdg = Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config");
+        return xdg + "/DankMaterialShell/plugins/miniGrafana/panels.json";
+    }
+
+    FileView {
+        id: panelsFile
+        path: root._userConfigPath()
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: root._applyText(text())
+        onLoadFailed: function(err) {
+            console.warn("miniGrafana: panels.json load failed (" + err + ") — falling back to plugin default at " + _examplePath());
+            _examplePanels.path = _examplePath();
+            _examplePanels.reload();
+        }
+    }
+
+    // Fallback: ship the example as the default if user hasn't created their own.
+    function _examplePath() {
+        // The example sits next to this QML file.
+        return Qt.resolvedUrl("panels.example.json").toString().replace(/^file:\/\//, "");
+    }
+    FileView {
+        id: _examplePanels
+        path: ""
+        onLoaded: root._applyText(text())
+        onLoadFailed: err => console.warn("miniGrafana: example panels load failed:", err)
+    }
+
+    function _applyText(s) {
+        try {
+            const parsed = JSON.parse(s);
+            if (!parsed || !Array.isArray(parsed.sections)) {
+                console.warn("miniGrafana: invalid panels.json (no sections array)");
+                return;
+            }
+            root.dashboard = parsed;
+            console.info("miniGrafana: loaded " + parsed.sections.length + " sections, "
+                + parsed.sections.reduce((n, s) => n + (s.panels ? s.panels.length : 0), 0) + " panels");
+        } catch (e) {
+            console.warn("miniGrafana: parse error: " + e.message);
+        }
+    }
+
+    // ── reduceFunc ────────────────────────────────────────────────
+    function reduceSeries(values, fn) {
+        if (!values || values.length === 0) return NaN;
+        const nums = values.map(v => parseFloat(v[1])).filter(n => isFinite(n));
+        if (nums.length === 0) return NaN;
+        switch (fn || "lastNotNull") {
+            case "last":
+            case "lastNotNull": return nums[nums.length - 1];
+            case "mean":        return nums.reduce((a, b) => a + b, 0) / nums.length;
+            case "max":         return Math.max.apply(null, nums);
+            case "min":         return Math.min.apply(null, nums);
+            default:            return nums[nums.length - 1];
+        }
+    }
+
+    function formatValue(panel, n) {
+        if (!isFinite(n)) return "—";
+        if (panel.format === "bytesPerSec") return fmt.bytes(n) + "/s";
+        if (panel.format === "bytes")       return fmt.bytes(n);
+        const d = (panel.decimals === undefined) ? 1 : panel.decimals;
+        return n.toFixed(d) + (panel.unit || "");
+    }
+
+    function colorOf(panel) {
+        switch (panel.color) {
+            case "secondary": return Theme.secondary;
+            case "tertiary":  return Theme.tertiary || Theme.primary;
+            case "error":     return Theme.error;
+            case "warning":   return Theme.warning;
+            default:          return Theme.primary;
+        }
+    }
+
+    // ── bar pill ─────────────────────────────────────────────────
+    horizontalBarPill: Row {
+        spacing: Theme.spacingXS
+        DankIcon {
+            anchors.verticalCenter: parent.verticalCenter
+            name: "monitoring"
+            size: Theme.barIconSize(root.barThickness, -4)
+            color: Theme.widgetIconColor || Theme.surfaceText
+        }
+    }
+    verticalBarPill: Column {
+        spacing: Theme.spacingXS
+        DankIcon {
+            anchors.horizontalCenter: parent.horizontalCenter
+            name: "monitoring"
+            size: Theme.barIconSize(root.barThickness, -4)
+            color: Theme.widgetIconColor || Theme.surfaceText
+        }
+    }
+
+    // ── popout ───────────────────────────────────────────────────
+    popoutContent: Component {
+        FocusScope {
+            id: popout
+            implicitWidth: popoutColumn.implicitWidth
+            implicitHeight: popoutColumn.implicitHeight
+            focus: true
+
+            Column {
+                id: popoutColumn
+                width: parent.width
+                spacing: Theme.spacingM
+                padding: Theme.spacingM
+
+                Repeater {
+                    model: root.dashboard.sections || []
+                    delegate: Column {
+                        width: popoutColumn.width - Theme.spacingM * 2
+                        spacing: Theme.spacingS
+
+                        property var section: modelData
+
+                        StyledText {
+                            text: section.name || ""
+                            font.pixelSize: Theme.fontSizeLarge
+                            font.weight: Font.Bold
+                            color: Theme.surfaceText
+                            leftPadding: Theme.spacingXS
+                        }
+
+                        Grid {
+                            width: parent.width
+                            columns: 2
+                            columnSpacing: Theme.spacingM
+                            rowSpacing: Theme.spacingM
+
+                            Repeater {
+                                model: section.panels || []
+                                delegate: PanelCard {
+                                    panel: modelData
+                                    cardWidth: (parent.width - Theme.spacingM) / 2
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── PanelCard ────────────────────────────────────────────────
+    component PanelCard: Rectangle {
+        id: card
+        property var panel: ({})
+        property real cardWidth: 240
+
+        width: cardWidth
+        height: panel.type === "list" ? (44 + (panel.limit || 5) * 24) : 116
+        radius: Theme.cornerRadius
+        color: Theme.surfaceContainer
+        border.color: Theme.outline || Qt.rgba(0, 0, 0, 0.1)
+        border.width: 1
+
+        // Subscription bookkeeping
+        property string _subToken: ""
+        property real currentValue: NaN
+        property var seriesValues: []
+        property var listRows: []
+        property string lastError: ""
+
+        Component.onCompleted: _resubscribe()
+        Component.onDestruction: _unsubscribe()
+
+        // Re-subscribe if the panel definition changes (e.g. panels.json edited at runtime).
+        onPanelChanged: _resubscribe()
+
+        function _unsubscribe() {
+            if (_subToken) {
+                root.metricsClient.unsubscribe(_subToken);
+                _subToken = "";
+            }
+        }
+
+        function _resubscribe() {
+            _unsubscribe();
+            if (!panel || !panel.query) return;
+
+            if (panel.instant) {
+                // List panels typically use topk() which is meaningful only as an instant query.
+                root.metricsClient.query({ type: "query", query: panel.query }, function(ok, error, data) {
+                    if (!ok) { card.lastError = error || "query failed"; return; }
+                    card.lastError = "";
+                    card._consumeInstant(data);
+                });
+                return;
+            }
+
+            const window = panel.window || root.dashboard.window || 300;
+            const step = panel.step || root.dashboard.step || "30s";
+            _subToken = root.metricsClient.subscribe(
+                { query: panel.query, window: window, step: step },
+                function(payload) {
+                    if (payload.error) { card.lastError = payload.error; return; }
+                    card.lastError = "";
+                    card._consumeStream(payload);
+                }
+            );
+        }
+
+        function _consumeStream(payload) {
+            const s = payload.series || [];
+            if (s.length === 0) {
+                currentValue = NaN;
+                seriesValues = [];
+                return;
+            }
+            seriesValues = s[0].values || [];
+            currentValue = root.reduceSeries(seriesValues, panel.reduceFunc);
+        }
+
+        function _consumeInstant(data) {
+            const result = (data && data.data && data.data.result) || [];
+            const labelField = panel.labelField || "name";
+            const rows = result.map(r => {
+                const v = parseFloat((r.value || [])[1]);
+                return {
+                    label: (r.metric && r.metric[labelField]) || JSON.stringify(r.metric),
+                    value: v
+                };
+            }).filter(r => isFinite(r.value));
+            rows.sort((a, b) => b.value - a.value);
+            const lim = panel.limit || rows.length;
+            listRows = rows.slice(0, lim);
+        }
+
+        // ── card contents ─────────────────────────────────────────
+        Column {
+            anchors.fill: parent
+            anchors.margins: Theme.spacingM
+            spacing: Theme.spacingXS
+
+            StyledText {
+                text: card.panel.title || ""
+                font.pixelSize: Theme.fontSizeSmall
+                color: Theme.surfaceVariantText
+                width: parent.width
+                elide: Text.ElideRight
+            }
+
+            // Stat: big number + sparkline
+            Item {
+                visible: card.panel.type !== "list"
+                width: parent.width
+                height: parent.height - parent.spacing - (parent.children[0].height || 0) - Theme.spacingXS
+
+                StyledText {
+                    text: card.lastError ? "err" : root.formatValue(card.panel, card.currentValue)
+                    font.pixelSize: Theme.fontSizeLarge + 6
+                    font.weight: Font.Bold
+                    color: card.lastError ? Theme.error : root.colorOf(card.panel)
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                }
+
+                MK.Sparkline {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width * 0.55
+                    height: 28
+                    values: card.seriesValues
+                    color: root.colorOf(card.panel)
+                }
+            }
+
+            // List: rows of label + value bar
+            Column {
+                visible: card.panel.type === "list"
+                width: parent.width
+                spacing: 2
+                Repeater {
+                    model: card.listRows
+                    delegate: Item {
+                        width: parent.width
+                        height: 22
+
+                        property real maxVal: {
+                            let m = 0;
+                            for (let i = 0; i < card.listRows.length; i++) {
+                                if (card.listRows[i].value > m) m = card.listRows[i].value;
+                            }
+                            return m > 0 ? m : 1;
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width * (modelData.value / maxVal) * 0.55
+                            height: parent.height - 4
+                            radius: 2
+                            color: Qt.rgba(root.colorOf(card.panel).r, root.colorOf(card.panel).g, root.colorOf(card.panel).b, 0.25)
+                        }
+                        StyledText {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: Theme.spacingXS
+                            text: modelData.label
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceText
+                            elide: Text.ElideRight
+                            width: parent.width * 0.6
+                        }
+                        StyledText {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: root.formatValue(card.panel, modelData.value)
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Component.onCompleted: {
+        console.info("miniGrafana: ready, config=" + _userConfigPath());
+    }
+}
