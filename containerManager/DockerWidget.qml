@@ -3,15 +3,29 @@ import qs.Common
 import qs.Services
 import qs.Widgets
 import qs.Modules.Plugins
+import "lib/metrics-client-kit" as MK
 
 PluginComponent {
     id: root
+
+    // Shared metrics client for all container delegates. metricsHub
+    // deduplicates fetches by (query,window,step), so per-row subscriptions
+    // share fetcher overhead.
+    property var metricsClient: MK.MetricsClient {
+        requester: "containerManager"
+    }
+
+    function cpuQuery(name) {
+        const escaped = String(name).replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+        return 'sum(rate(podman_container_cpu_seconds_total[1m])) by (id)'
+             + ' * on(id) group_left(name) podman_container_info{name="' + escaped + '"}';
+    }
 
     property var expandedContainers: ({})
     property var expandedProjects: ({})
     property bool groupByCompose: pluginData.groupByCompose || false
     property bool showPorts: pluginData.showPorts ?? true
-    
+
     property bool autoScrollOnExpand: pluginData.autoScrollOnExpand ?? true
     property string selectedItemId: ""
     property bool selectedIsContainer: false
@@ -537,11 +551,44 @@ PluginComponent {
             anchors.topMargin: (containerHeader.baseHeight - containerIcon.height) / 2
         }
 
+        // CPU sparkline subscription state for this row. Only populated for
+        // podman containers — docker is not covered by podman_container_*.
+        property var sparkValues: []
+        property string _subToken: ""
+
+        Component.onCompleted: {
+            if (containerData && containerData.runtime !== "podman") return;
+            if (!containerData || !containerData.name) return;
+            _subToken = root.metricsClient.subscribe({
+                query: root.cpuQuery(containerData.name),
+                window: 300,
+                step: "30s"
+            }, function(payload) {
+                const s = payload.series || [];
+                containerHeader.sparkValues = (s[0] && s[0].values) || [];
+            });
+        }
+        Component.onDestruction: {
+            if (_subToken) root.metricsClient.unsubscribe(_subToken);
+        }
+
+        MK.Sparkline {
+            id: cpuSpark
+            anchors.right: expandIcon.left
+            anchors.rightMargin: Theme.spacingS
+            anchors.verticalCenter: parent.verticalCenter
+            width: 56
+            height: 16
+            values: containerHeader.sparkValues
+            color: containerData?.isRunning ? Theme.primary : Theme.surfaceVariantText
+            visible: containerData && containerData.runtime === "podman"
+        }
+
         Column {
             id: headerTextColumn
             anchors.left: parent.left
             anchors.leftMargin: containerHeader.leftIndent + containerHeader.iconSize + Theme.spacingM
-            anchors.right: expandIcon.left
+            anchors.right: cpuSpark.visible ? cpuSpark.left : expandIcon.left
             anchors.rightMargin: Theme.spacingM
             anchors.top: parent.top
             anchors.topMargin: (containerHeader.baseHeight - headerTextColumn.height) / 2
