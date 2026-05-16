@@ -8,6 +8,10 @@ Personal collection of [DankMaterialShell](https://github.com/AvengeMedia/DankMa
 
 Multi-runtime container manager — monitor and control Docker **and** Podman containers from one DankBar pill (per-runtime icon + count). Inline CPU sparkline per container via `metricsHub`. Fork of [LuckShiba/DmsDockerManager](https://github.com/LuckShiba/DmsDockerManager).
 
+### [miniGrafana](./miniGrafana)
+
+Lightweight Grafana-style dashboard widget. Panels declared in `panels.json` (stat / list types, supports reduce funcs, byte humanisation, hot-reload on save) and rendered into a 2-column popout grid grouped by section. Consumes `metricsHub` so concurrent panels with identical queries share one fetcher.
+
 ### [metricsHub](./metricsHub)
 
 VictoriaMetrics query bus for DMS plugins. Other plugins post `request:<id>` / `subscribe:<id>` via `PluginService.setGlobalVar` and receive `response:<id>` / `data:<id>` back. Deduplicates concurrent queries so N subscribers to the same series share one HTTP poll loop.
