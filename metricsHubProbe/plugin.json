@@ -1,0 +1,11 @@
+{
+    "id": "metricsHubProbe",
+    "name": "Metrics Hub PoC",
+    "description": "PoC: validate cross-plugin globalVar bus before building metricsHub.",
+    "version": "0.0.1",
+    "author": "fecet",
+    "type": "launcher",
+    "trigger": "metricsprobe",
+    "component": "./ProbeDaemon.qml",
+    "permissions": []
+}
