@@ -77,8 +77,7 @@ PluginComponent {
         defaultValue: []
         onValueChanged: {
             if (globalComposeProjects.value.length === 0 && root.groupByCompose) {
-                root.groupByCompose = false;
-                root.pluginService?.savePluginData("containerManager", "groupByCompose", false);
+                root.setGroupByCompose(false);
             }
         }
     }
@@ -186,42 +185,22 @@ PluginComponent {
         }
     }
 
-    function isActionEnabled(actionIndex) {
-        const list = buildNavigableList();
-        const idx = getSelectedIndex();
-        if (idx < 0 || idx >= list.length) return false;
-        
-        const data = list[idx].data;
-        if (selectedIsContainer) {
-            switch(actionIndex) {
-                case 0: return !data.isPaused;
-                case 1: return data.isRunning || data.isPaused;
-                case 2: return data.isRunning || data.isPaused;
-                case 3: return data.isRunning;
-                case 4: return true;
-            }
-        } else {
-            switch(actionIndex) {
-                case 0: return data.runningCount < data.totalCount;
-                case 1: return data.runningCount > 0;
-                case 2: return data.runningCount > 0;
-                case 3: return true;
-            }
-        }
-        return false;
-    }
-
+    // Read `enabled` off the active ActionButton instances directly — single source of truth,
+    // no need to re-derive enablement from container/project data.
     function findNextEnabledAction(fromIndex) {
-        const maxActions = selectedIsContainer ? 4 : 3;
-        for (let i = fromIndex + 1; i <= maxActions; i++) {
-            if (isActionEnabled(i)) return i;
+        const list = currentActionsList;
+        if (!list) return -1;
+        for (let i = fromIndex + 1; i < list.length; i++) {
+            if (list[i]?.enabled) return i;
         }
         return -1;
     }
 
     function findPreviousEnabledAction(fromIndex) {
+        const list = currentActionsList;
+        if (!list) return -1;
         for (let i = fromIndex - 1; i >= 0; i--) {
-            if (isActionEnabled(i)) return i;
+            if (list[i]?.enabled) return i;
         }
         return -1;
     }
@@ -355,9 +334,13 @@ PluginComponent {
         }
     }
     
+    function setGroupByCompose(v) {
+        groupByCompose = v;
+        pluginService?.savePluginData(DockerService.pluginId, "groupByCompose", v);
+    }
+
     function toggleViewMode() {
-        groupByCompose = !groupByCompose;
-        pluginService?.savePluginData("containerManager", "groupByCompose", groupByCompose);
+        setGroupByCompose(!groupByCompose);
         selectedItemId = "";
         selectedIsContainer = false;
         selectedParentProject = "";
@@ -939,19 +922,13 @@ PluginComponent {
                         ViewToggleButton {
                             iconName: "view_list"
                             isActive: !root.groupByCompose
-                            onClicked: {
-                                root.groupByCompose = false;
-                                root.pluginService?.savePluginData("containerManager", "groupByCompose", false);
-                            }
+                            onClicked: root.setGroupByCompose(false)
                         }
 
                         ViewToggleButton {
                             iconName: "account_tree"
                             isActive: root.groupByCompose
-                            onClicked: {
-                                root.groupByCompose = true;
-                                root.pluginService?.savePluginData("containerManager", "groupByCompose", true);
-                            }
+                            onClicked: root.setGroupByCompose(true)
                         }
                     }
                 }
