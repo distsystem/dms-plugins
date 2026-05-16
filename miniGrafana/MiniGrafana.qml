@@ -306,49 +306,52 @@ PluginComponent {
                 }
             }
 
-            // List: rows of label + value bar
+            // List: rows of label + value with a thin progress underline.
+            // listRows is sorted desc in _consumeInstant, so listRows[0].value
+            // is the max — bars normalize to it.
             Column {
                 visible: card.panel.type === "list"
                 width: parent.width
-                spacing: 2
+                spacing: 4
+
                 Repeater {
                     model: card.listRows
-                    delegate: Item {
+                    delegate: Column {
                         width: parent.width
-                        height: 22
+                        spacing: 2
 
-                        property real maxVal: {
-                            let m = 0;
-                            for (let i = 0; i < card.listRows.length; i++) {
-                                if (card.listRows[i].value > m) m = card.listRows[i].value;
+                        Item {
+                            width: parent.width
+                            height: 16
+
+                            StyledText {
+                                id: valueText
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: root.formatValue(card.panel, modelData.value)
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceVariantText
                             }
-                            return m > 0 ? m : 1;
+                            StyledText {
+                                anchors.left: parent.left
+                                anchors.right: valueText.left
+                                anchors.rightMargin: Theme.spacingS
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: modelData.label
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceText
+                                elide: Text.ElideRight
+                                wrapMode: Text.NoWrap
+                                maximumLineCount: 1
+                            }
                         }
 
                         Rectangle {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: parent.width * (modelData.value / maxVal) * 0.55
-                            height: parent.height - 4
-                            radius: 2
-                            color: Qt.rgba(root.colorOf(card.panel).r, root.colorOf(card.panel).g, root.colorOf(card.panel).b, 0.25)
-                        }
-                        StyledText {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.leftMargin: Theme.spacingXS
-                            text: modelData.label
-                            font.pixelSize: Theme.fontSizeSmall
-                            color: Theme.surfaceText
-                            elide: Text.ElideRight
-                            width: parent.width * 0.6
-                        }
-                        StyledText {
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: root.formatValue(card.panel, modelData.value)
-                            font.pixelSize: Theme.fontSizeSmall
-                            color: Theme.surfaceVariantText
+                            readonly property real maxVal: card.listRows.length > 0 ? card.listRows[0].value : 1
+                            width: parent.width * Math.min(1, modelData.value / Math.max(0.0001, maxVal))
+                            height: 2
+                            radius: 1
+                            color: Qt.rgba(root.colorOf(card.panel).r, root.colorOf(card.panel).g, root.colorOf(card.panel).b, 0.55)
                         }
                     }
                 }
