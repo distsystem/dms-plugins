@@ -1,0 +1,11 @@
+{
+    "id": "metricsHub",
+    "name": "Metrics Hub",
+    "description": "VictoriaMetrics query bus for other DMS plugins. Plugins send `request:<id>` via PluginService.setGlobalVar and receive `response:<id>`.",
+    "version": "0.1.0",
+    "author": "fecet",
+    "type": "launcher",
+    "trigger": "metricshub",
+    "component": "./MetricsHub.qml",
+    "permissions": ["network"]
+}
