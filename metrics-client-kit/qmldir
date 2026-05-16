@@ -1,0 +1,4 @@
+module metricsClientKit
+MetricsClient 1.0 MetricsClient.qml
+Sparkline     1.0 Sparkline.qml
+Format        1.0 Format.qml
