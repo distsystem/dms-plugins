@@ -3,101 +3,128 @@
     "step": "30s",
     "sections": [
         {
-            "name": "System",
+            "name": "Processes",
             "panels": [
                 {
                     "type": "stat",
-                    "title": "CPU",
-                    "query": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[1m])) * 100)",
-                    "unit": "%",
-                    "decimals": 1,
-                    "reduceFunc": "lastNotNull",
-                    "color": "primary"
-                },
-                {
-                    "type": "stat",
-                    "title": "Memory",
-                    "query": "(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100",
-                    "unit": "%",
-                    "decimals": 1,
-                    "reduceFunc": "lastNotNull",
-                    "color": "primary"
-                },
-                {
-                    "type": "stat",
-                    "title": "Disk /",
-                    "query": "(1 - node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"} / node_filesystem_size_bytes{mountpoint=\"/\"}) * 100",
-                    "unit": "%",
-                    "decimals": 1,
-                    "reduceFunc": "lastNotNull",
-                    "color": "secondary"
-                },
-                {
-                    "type": "stat",
-                    "title": "Load1",
-                    "query": "node_load1",
-                    "decimals": 2,
-                    "reduceFunc": "lastNotNull",
-                    "color": "secondary"
-                },
-                {
-                    "type": "stat",
-                    "title": "Net Rx",
-                    "query": "sum(rate(node_network_receive_bytes_total{device!~\"lo|br-.*|docker.*\"}[1m]))",
-                    "unit": "B/s",
-                    "format": "bytesPerSec",
-                    "reduceFunc": "lastNotNull",
-                    "color": "tertiary"
-                },
-                {
-                    "type": "stat",
-                    "title": "Net Tx",
-                    "query": "sum(rate(node_network_transmit_bytes_total{device!~\"lo|br-.*|docker.*\"}[1m]))",
-                    "unit": "B/s",
-                    "format": "bytesPerSec",
-                    "reduceFunc": "lastNotNull",
-                    "color": "tertiary"
-                }
-            ]
-        },
-        {
-            "name": "Containers",
-            "panels": [
-                {
-                    "type": "stat",
-                    "title": "Podman Running",
-                    "query": "count(podman_container_state == 2)",
-                    "decimals": 0,
-                    "reduceFunc": "lastNotNull",
-                    "color": "primary"
-                },
-                {
-                    "type": "stat",
-                    "title": "Docker Running",
-                    "query": "sum(engine_daemon_container_states_containers{state=\"running\"})",
-                    "decimals": 0,
-                    "reduceFunc": "lastNotNull",
-                    "color": "secondary"
-                },
-                {
-                    "type": "stat",
-                    "title": "Podman CPU",
-                    "query": "sum(rate(podman_container_cpu_seconds_total[1m])) * 1000",
+                    "title": "Total CPU",
+                    "query": "sum(rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 1000",
                     "unit": "mC",
                     "decimals": 0,
                     "reduceFunc": "lastNotNull",
                     "color": "primary"
                 },
                 {
+                    "type": "stat",
+                    "title": "Total RSS",
+                    "query": "sum(namedprocess_namegroup_memory_bytes{memtype=\"resident\"})",
+                    "format": "bytes",
+                    "reduceFunc": "lastNotNull",
+                    "color": "primary"
+                },
+                {
                     "type": "list",
-                    "title": "Top CPU (podman)",
-                    "query": "topk(5, sum by (id) (rate(podman_container_cpu_seconds_total[1m])) * on(id) group_left(name) podman_container_info) * 1000",
+                    "title": "Top CPU (process group)",
+                    "query": "topk(5, sum by(groupname) (rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 1000)",
+                    "instant": true,
+                    "labelField": "groupname",
+                    "limit": 5,
+                    "unit": "mC",
+                    "decimals": 0,
+                    "color": "primary"
+                },
+                {
+                    "type": "list",
+                    "title": "Top RSS (process group)",
+                    "query": "topk(5, sum by(groupname) (namedprocess_namegroup_memory_bytes{memtype=\"resident\"}))",
+                    "instant": true,
+                    "labelField": "groupname",
+                    "limit": 5,
+                    "format": "bytes",
+                    "color": "secondary"
+                }
+            ]
+        },
+        {
+            "name": "Containers (cgroup)",
+            "panels": [
+                {
+                    "type": "stat",
+                    "title": "Tracked services",
+                    "query": "count(container_last_seen{id=~\"/user.slice/.*/podman.slice/[^/]+.service$\"})",
+                    "decimals": 0,
+                    "reduceFunc": "lastNotNull",
+                    "color": "primary"
+                },
+                {
+                    "type": "stat",
+                    "title": "OOM events (1h)",
+                    "query": "sum(increase(container_oom_events_total[1h])) or vector(0)",
+                    "decimals": 0,
+                    "reduceFunc": "max",
+                    "color": "error"
+                },
+                {
+                    "type": "list",
+                    "title": "Top CPU (container)",
+                    "query": "topk(5, sum by(name) (label_replace(rate(container_cpu_usage_seconds_total{id=~\"/user.slice/.*/podman.slice/[^/]+.service$\", cpu=\"total\"}[1m]), \"name\", \"$1\", \"id\", \".*/podman.slice/([^/]+).service$\")) * 1000)",
                     "instant": true,
                     "labelField": "name",
                     "limit": 5,
                     "unit": "mC",
                     "decimals": 0,
                     "color": "primary"
+                },
+                {
+                    "type": "list",
+                    "title": "Top working-set",
+                    "query": "topk(5, sum by(name) (label_replace(container_memory_working_set_bytes{id=~\"/user.slice/.*/podman.slice/[^/]+.service$\"}, \"name\", \"$1\", \"id\", \".*/podman.slice/([^/]+).service$\")))",
+                    "instant": true,
+                    "labelField": "name",
+                    "limit": 5,
+                    "format": "bytes",
+                    "color": "secondary"
+                }
+            ]
+        },
+        {
+            "name": "Observability",
+            "panels": [
+                {
+                    "type": "stat",
+                    "title": "Targets up",
+                    "query": "count(up == 1)",
+                    "decimals": 0,
+                    "reduceFunc": "lastNotNull",
+                    "color": "primary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Active series",
+                    "query": "sum(vm_cache_entries{type=\"storage/hour_metric_ids\"})",
+                    "decimals": 0,
+                    "reduceFunc": "lastNotNull",
+                    "color": "tertiary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Ingest rate",
+                    "query": "sum(rate(vm_rows_inserted_total[1m]))",
+                    "unit": " s/s",
+                    "decimals": 0,
+                    "reduceFunc": "lastNotNull",
+                    "color": "secondary"
+                },
+                {
+                    "type": "list",
+                    "title": "Slowest scrapes (ms)",
+                    "query": "topk(5, scrape_duration_seconds * 1000)",
+                    "instant": true,
+                    "labelField": "job",
+                    "limit": 5,
+                    "unit": " ms",
+                    "decimals": 0,
+                    "color": "warning"
                 }
             ]
         }
