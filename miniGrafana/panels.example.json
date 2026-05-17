@@ -73,7 +73,17 @@
                     "limit": 5,
                     "unit": "%",
                     "decimals": 2,
-                    "color": "primary"
+                    "color": "primary",
+                    "actions": [
+                        { "label": "Logs",    "icon": "description", "terminal": true,
+                          "command": ["journalctl", "--user", "-u", "{{label}}.service", "-f", "--no-pager"] },
+                        { "label": "Restart", "icon": "refresh",
+                          "command": ["systemctl", "--user", "restart", "{{label}}"] },
+                        { "label": "Stop",    "icon": "stop_circle",
+                          "command": ["systemctl", "--user", "stop", "{{label}}"] },
+                        { "label": "Exec sh", "icon": "terminal", "terminal": true,
+                          "command": ["podman", "exec", "-it", "systemd-{{label}}", "sh"] }
+                    ]
                 },
                 {
                     "type": "list",
@@ -83,7 +93,17 @@
                     "labelField": "name",
                     "limit": 5,
                     "format": "bytes",
-                    "color": "secondary"
+                    "color": "secondary",
+                    "actions": [
+                        { "label": "Logs",    "icon": "description", "terminal": true,
+                          "command": ["journalctl", "--user", "-u", "{{label}}.service", "-f", "--no-pager"] },
+                        { "label": "Restart", "icon": "refresh",
+                          "command": ["systemctl", "--user", "restart", "{{label}}"] },
+                        { "label": "Stop",    "icon": "stop_circle",
+                          "command": ["systemctl", "--user", "stop", "{{label}}"] },
+                        { "label": "Exec sh", "icon": "terminal", "terminal": true,
+                          "command": ["podman", "exec", "-it", "systemd-{{label}}", "sh"] }
+                    ]
                 }
             ]
         },

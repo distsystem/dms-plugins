@@ -112,6 +112,19 @@ PluginComponent {
         }
     }
 
+    // Execute a row action defined in panels.json: { label, icon, command:[...], terminal? }.
+    // `{{label}}` / `{{value}}` in argv are substituted from the clicked row before exec.
+    function runAction(action, row) {
+        if (!action || !Array.isArray(action.command) || action.command.length === 0) return;
+        const subst = s => String(s)
+            .replace(/\{\{label\}\}/g, (row && row.label) || "")
+            .replace(/\{\{value\}\}/g, (row && row.value !== undefined) ? String(row.value) : "");
+        const argv = action.command.map(subst);
+        const cmd = action.terminal ? ["xdg-terminal-exec", ...argv] : argv;
+        console.info("miniGrafana: exec " + JSON.stringify(cmd));
+        Quickshell.execDetached(cmd);
+    }
+
     // ── bar pill ─────────────────────────────────────────────────
     horizontalBarPill: Row {
         spacing: Theme.spacingXS
@@ -188,8 +201,12 @@ PluginComponent {
         property var panel: ({})
         property real cardWidth: 240
 
+        // For list panels, expand height when a row's action menu is open.
+        readonly property int _actionsRowHeight: ((panel.actions || []).length * 22 + 6)
         width: cardWidth
-        height: panel.type === "list" ? (44 + (panel.limit || 5) * 24) : 116
+        height: panel.type === "list"
+            ? (44 + (panel.limit || 5) * 24 + (expandedRow >= 0 ? _actionsRowHeight : 0))
+            : 116
         radius: Theme.cornerRadius
         color: Theme.surfaceContainer
         border.color: Theme.outline || Qt.rgba(0, 0, 0, 0.1)
@@ -201,6 +218,8 @@ PluginComponent {
         property var seriesValues: []
         property var listRows: []
         property string lastError: ""
+        // Index of the row whose action menu is currently expanded, or -1.
+        property int expandedRow: -1
 
         Component.onCompleted: _resubscribe()
         Component.onDestruction: _unsubscribe()
@@ -309,6 +328,10 @@ PluginComponent {
             // List: rows of label + value with a thin progress underline.
             // listRows is sorted desc in _consumeInstant, so listRows[0].value
             // is the max — bars normalize to it.
+            //
+            // When the panel declares `actions:[...]`, a row click toggles a
+            // small action menu *underneath that row only* — the rest of the
+            // list stays in place, so users can see what they're acting on.
             Column {
                 visible: card.panel.type === "list"
                 width: parent.width
@@ -317,8 +340,12 @@ PluginComponent {
                 Repeater {
                     model: card.listRows
                     delegate: Column {
+                        id: rowItem
                         width: parent.width
                         spacing: 2
+                        readonly property int rowIndex: index
+                        readonly property bool hasActions: (card.panel.actions || []).length > 0
+                        readonly property bool isExpanded: card.expandedRow === index
 
                         Item {
                             width: parent.width
@@ -339,10 +366,18 @@ PluginComponent {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: modelData.label
                                 font.pixelSize: Theme.fontSizeSmall
-                                color: Theme.surfaceText
+                                color: rowItem.isExpanded ? root.colorOf(card.panel) : Theme.surfaceText
                                 elide: Text.ElideRight
                                 wrapMode: Text.NoWrap
                                 maximumLineCount: 1
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: rowItem.hasActions
+                                hoverEnabled: enabled
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: card.expandedRow = rowItem.isExpanded ? -1 : rowItem.rowIndex
                             }
                         }
 
@@ -352,6 +387,55 @@ PluginComponent {
                             height: 2
                             radius: 1
                             color: Qt.rgba(root.colorOf(card.panel).r, root.colorOf(card.panel).g, root.colorOf(card.panel).b, 0.55)
+                        }
+
+                        Column {
+                            visible: rowItem.isExpanded
+                            width: parent.width
+                            spacing: 2
+                            topPadding: 2
+
+                            Repeater {
+                                model: rowItem.isExpanded ? (card.panel.actions || []) : []
+                                delegate: Rectangle {
+                                    width: parent.width
+                                    height: 20
+                                    radius: Theme.cornerRadiusSmall || 4
+                                    color: actionHover.containsMouse
+                                        ? (Theme.surfaceContainerHighest || Theme.surfaceVariant)
+                                        : "transparent"
+
+                                    Row {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: Theme.spacingS
+                                        anchors.rightMargin: Theme.spacingS
+                                        spacing: Theme.spacingS
+                                        DankIcon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            name: modelData.icon || "play_arrow"
+                                            size: 14
+                                            color: Theme.surfaceVariantText
+                                        }
+                                        StyledText {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: modelData.label || "(action)"
+                                            font.pixelSize: Theme.fontSizeSmall
+                                            color: Theme.surfaceText
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: actionHover
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            root.runAction(modelData, card.listRows[rowItem.rowIndex]);
+                                            card.expandedRow = -1;
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
