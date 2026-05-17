@@ -183,6 +183,55 @@
             ]
         },
         {
+            "name": "Battery",
+            "icon": "battery_full",
+            "panels": [
+                {
+                    "type": "gauge",
+                    "title": "Capacity",
+                    "query": "node_power_supply_capacity{power_supply=\"BAT0\"}",
+                    "unit": "%",
+                    "decimals": 0,
+                    "max": 100,
+                    "reduceFunc": "lastNotNull",
+                    "color": "primary",
+                    "secondaryQuery": "node_power_supply_energy_watthour{power_supply=\"BAT0\"} / node_power_supply_power_watt{power_supply=\"BAT0\"} * 3600",
+                    "secondaryFormat": "duration",
+                    "actions": [
+                        { "label": "Plot in VMUI", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1d&g0.expr=node_power_supply_capacity%7Bpower_supply%3D%22BAT0%22%7D"] }
+                    ]
+                },
+                {
+                    "type": "stat",
+                    "title": "Power draw",
+                    "query": "node_power_supply_power_watt{power_supply=\"BAT0\"}",
+                    "unit": " W",
+                    "decimals": 1,
+                    "reduceFunc": "lastNotNull",
+                    "color": "primary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Voltage",
+                    "query": "node_power_supply_voltage_volt{power_supply=\"BAT0\"}",
+                    "unit": " V",
+                    "decimals": 1,
+                    "reduceFunc": "lastNotNull",
+                    "color": "secondary"
+                },
+                {
+                    "type": "stat",
+                    "title": "Health",
+                    "query": "node_power_supply_energy_full{power_supply=\"BAT0\"} / node_power_supply_energy_full_design{power_supply=\"BAT0\"} * 100",
+                    "unit": "%",
+                    "decimals": 1,
+                    "reduceFunc": "lastNotNull",
+                    "color": "tertiary"
+                }
+            ]
+        },
+        {
             "name": "Observability",
             "icon": "query_stats",
             "panels": [
