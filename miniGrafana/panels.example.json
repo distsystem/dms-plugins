@@ -8,9 +8,9 @@
                 {
                     "type": "stat",
                     "title": "Total CPU",
-                    "query": "sum(rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 1000",
-                    "unit": "mC",
-                    "decimals": 0,
+                    "query": "sum(rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 100 / scalar(count(node_cpu_seconds_total{mode=\"idle\"}))",
+                    "unit": "%",
+                    "decimals": 1,
                     "reduceFunc": "lastNotNull",
                     "color": "primary"
                 },
@@ -25,12 +25,12 @@
                 {
                     "type": "list",
                     "title": "Top CPU (process group)",
-                    "query": "topk(5, sum by(groupname) (rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 1000)",
+                    "query": "topk(5, sum by(groupname) (rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 100 / scalar(count(node_cpu_seconds_total{mode=\"idle\"})))",
                     "instant": true,
                     "labelField": "groupname",
                     "limit": 5,
-                    "unit": "mC",
-                    "decimals": 0,
+                    "unit": "%",
+                    "decimals": 2,
                     "color": "primary"
                 },
                 {
@@ -67,12 +67,12 @@
                 {
                     "type": "list",
                     "title": "Top CPU (container)",
-                    "query": "topk(5, sum by(name) (label_replace(rate(container_cpu_usage_seconds_total{id=~\"/user.slice/.*/podman.slice/[^/]+.service$\", cpu=\"total\"}[1m]), \"name\", \"$1\", \"id\", \".*/podman.slice/([^/]+).service$\")) * 1000)",
+                    "query": "topk(5, sum by(name) (label_replace(rate(container_cpu_usage_seconds_total{id=~\"/user.slice/.*/podman.slice/[^/]+.service$\", cpu=\"total\"}[1m]), \"name\", \"$1\", \"id\", \".*/podman.slice/([^/]+).service$\")) * 100 / scalar(count(node_cpu_seconds_total{mode=\"idle\"})))",
                     "instant": true,
                     "labelField": "name",
                     "limit": 5,
-                    "unit": "mC",
-                    "decimals": 0,
+                    "unit": "%",
+                    "decimals": 2,
                     "color": "primary"
                 },
                 {
