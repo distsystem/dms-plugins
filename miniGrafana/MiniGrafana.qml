@@ -102,8 +102,21 @@ PluginComponent {
         if (!isFinite(n)) return "—";
         if (panel.format === "bytesPerSec") return fmt.bytes(n) + "/s";
         if (panel.format === "bytes")       return fmt.bytes(n);
+        if (panel.format === "duration")    return formatDuration(n);
         const d = (panel.decimals === undefined) ? 1 : panel.decimals;
         return n.toFixed(d) + (panel.unit || "");
+    }
+
+    // seconds → "5d 2h" / "19h 46m" / "12m"
+    function formatDuration(s) {
+        if (!isFinite(s) || s < 0) return "—";
+        const total = Math.floor(s);
+        const days  = Math.floor(total / 86400);
+        const hours = Math.floor((total % 86400) / 3600);
+        const mins  = Math.floor((total % 3600) / 60);
+        if (days  > 0) return days  + "d " + hours + "h";
+        if (hours > 0) return hours + "h " + mins  + "m";
+        return mins + "m";
     }
 
     function colorOf(panel) {
@@ -236,6 +249,92 @@ PluginComponent {
         }
     }
 
+    // ── HostCard ─────────────────────────────────────────────────
+    // Machine nameplate at the top of the popout, modelled after DMS's
+    // ProcessList header: large icon · hostname · OS line · meta row.
+    // Title and subtitle take a `{ query, labelField }` pair so they can
+    // resolve to a *label* on the resulting series (e.g. `nodename` on
+    // `node_uname_info`). Meta entries are plain BarMetric specs.
+    component HostCard: Item {
+        id: hostCard
+        property var spec: ({})
+        property string titleText: ""
+        property string subtitleText: ""
+        property string _titleSub: ""
+        property string _subtitleSub: ""
+
+        implicitHeight: 76
+        implicitWidth: hostRow.implicitWidth
+
+        Row {
+            id: hostRow
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Theme.spacingM
+
+            Rectangle {
+                width: 56; height: 56
+                radius: Theme.cornerRadius
+                color: Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, 0.15)
+                anchors.verticalCenter: parent.verticalCenter
+                DankIcon {
+                    anchors.centerIn: parent
+                    name: hostCard.spec.icon || "monitoring"
+                    size: 30
+                    color: Theme.primary
+                }
+            }
+
+            Column {
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
+                StyledText {
+                    text: hostCard.titleText
+                    font.pixelSize: Theme.fontSizeLarge
+                    font.weight: Font.Bold
+                    color: Theme.surfaceText
+                }
+                StyledText {
+                    text: hostCard.subtitleText
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceVariantText
+                    visible: text.length > 0
+                }
+                Row {
+                    spacing: Theme.spacingM
+                    Repeater {
+                        model: hostCard.spec.meta || []
+                        delegate: BarMetric { spec: modelData }
+                    }
+                }
+            }
+        }
+
+        Component.onCompleted: _resolveLabels()
+        onSpecChanged: _resolveLabels()
+
+        // Resolve { query, labelField } via a one-shot instant query — these
+        // values (hostname, OS) don't change while the plugin is alive, so
+        // there's no point streaming them.
+        function _resolveLabels() {
+            _resolve(spec.title,    function(v) { hostCard.titleText    = v; });
+            _resolve(spec.subtitle, function(v) { hostCard.subtitleText = v; });
+        }
+        function _resolve(field, sink) {
+            if (!field || !field.query) { sink(""); return; }
+            root.metricsClient.query({ type: "query", query: field.query }, function(ok, _err, data) {
+                if (!ok) { sink(""); return; }
+                const r = (data && data.data && data.data.result) || [];
+                if (r.length === 0) { sink(""); return; }
+                if (field.labelField) {
+                    sink((r[0].metric || {})[field.labelField] || "");
+                } else {
+                    const n = parseFloat((r[0].value || [])[1]);
+                    sink(root.formatValue(field, n));
+                }
+            });
+        }
+    }
+
     // ── popout ───────────────────────────────────────────────────
     popoutContent: Component {
         FocusScope {
@@ -250,23 +349,18 @@ PluginComponent {
                 spacing: Theme.spacingM
                 padding: Theme.spacingM
 
-                // Header strip: left half holds BarMetric pills (uptime,
-                // scrape health, …); right half holds compact GaugeUnit rings
-                // (CPU/Memory) — gives the popout a dashboard-style overview
-                // before diving into the section grids, without burning a
-                // full-width banner on a 2-ring card.
+                // Header strip: left = machine nameplate (HostCard); right =
+                // compact GaugeUnit rings (CPU/Memory). DMS's ProcessList
+                // popout uses this same shape, so it's familiar.
                 RowLayout {
-                    visible: (root.dashboard.header || []).length > 0
+                    visible: !!root.dashboard.headerCard
                         || (root.dashboard.headerGauges || []).length > 0
                     width: popoutColumn.width - Theme.spacingM * 2
                     spacing: Theme.spacingL
 
-                    Row {
-                        spacing: Theme.spacingL
-                        Repeater {
-                            model: root.dashboard.header || []
-                            delegate: BarMetric { spec: modelData }
-                        }
+                    HostCard {
+                        spec: root.dashboard.headerCard || ({})
+                        visible: !!root.dashboard.headerCard
                     }
                     Item { Layout.fillWidth: true }
                     Row {

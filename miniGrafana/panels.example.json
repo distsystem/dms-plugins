@@ -1,28 +1,32 @@
 {
     "window": 300,
     "step": "30s",
-    "header": [
-        {
-            "query": "(time() - node_boot_time_seconds) / 3600",
-            "icon": "schedule",
-            "unit": "h",
-            "decimals": 0,
-            "reduceFunc": "lastNotNull"
-        },
-        {
-            "query": "count(up == 1)",
-            "icon": "check_circle",
-            "decimals": 0,
-            "reduceFunc": "lastNotNull"
-        },
-        {
-            "query": "sum(rate(vm_rows_inserted_total[1m]))",
-            "icon": "storage",
-            "unit": " /s",
-            "decimals": 0,
-            "reduceFunc": "lastNotNull"
-        }
-    ],
+    "headerCard": {
+        "icon": "monitoring",
+        "title":    { "query": "node_uname_info", "labelField": "nodename" },
+        "subtitle": { "query": "node_uname_info", "labelField": "release"  },
+        "meta": [
+            {
+                "query": "time() - node_boot_time_seconds",
+                "icon": "schedule",
+                "format": "duration",
+                "reduceFunc": "lastNotNull"
+            },
+            {
+                "query": "sum(namedprocess_namegroup_num_procs)",
+                "icon": "list",
+                "unit": " procs",
+                "decimals": 0,
+                "reduceFunc": "lastNotNull"
+            },
+            {
+                "query": "count(up == 1)",
+                "icon": "check_circle",
+                "decimals": 0,
+                "reduceFunc": "lastNotNull"
+            }
+        ]
+    },
     "headerGauges": [
         {
             "title": "CPU",
