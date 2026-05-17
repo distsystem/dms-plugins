@@ -68,6 +68,7 @@
     "sections": [
         {
             "name": "Processes",
+            "icon": "memory",
             "panels": [
                 {
                     "type": "list",
@@ -107,7 +108,8 @@
             ]
         },
         {
-            "name": "Containers (cgroup)",
+            "name": "Containers",
+            "icon": "inventory_2",
             "panels": [
                 {
                     "type": "stat",
@@ -178,6 +180,7 @@
         },
         {
             "name": "Observability",
+            "icon": "query_stats",
             "panels": [
                 {
                     "type": "stat",

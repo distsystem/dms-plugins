@@ -34,6 +34,10 @@ PluginComponent {
     // Parsed panels.json. Empty until FileView loads.
     property var dashboard: ({ window: 300, step: "30s", sections: [] })
 
+    // Which section tab is currently visible in the popout. Kept on root
+    // (not popoutContent) so it persists across popout open/close cycles.
+    property int activeTabIndex: 0
+
     function _userConfigPath() {
         const xdg = Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config");
         return xdg + "/DankMaterialShell/plugins/miniGrafana/panels.json";
@@ -278,9 +282,32 @@ PluginComponent {
                     }
                 }
 
+                // Section selector — tab labels come from `section.name` and
+                // an optional `section.icon`. We use DMS's DankTabBar so the
+                // visuals match the rest of the shell.
+                DankTabBar {
+                    visible: (root.dashboard.sections || []).length > 1
+                    width: popoutColumn.width - Theme.spacingM * 2
+                    height: 44
+                    currentIndex: root.activeTabIndex
+                    spacing: Theme.spacingS
+                    equalWidthTabs: true
+                    enableArrowNavigation: false
+                    focus: false
+                    activeFocusOnTab: false
+                    model: (root.dashboard.sections || []).map(function(s) {
+                        return { icon: s.icon || "", text: s.name || "" };
+                    })
+                    onTabClicked: idx => root.activeTabIndex = idx
+                }
+
+                // Sections — only the active tab is `visible`. Hidden sections
+                // keep their PanelCards alive (subscriptions stay open), so
+                // switching tabs is instant and metrics never reset.
                 Repeater {
                     model: root.dashboard.sections || []
                     delegate: Column {
+                        visible: root.activeTabIndex === index
                         width: popoutColumn.width - Theme.spacingM * 2
                         spacing: Theme.spacingS
 
@@ -289,14 +316,6 @@ PluginComponent {
                             (section.panels || []).filter(p => p.fullWidth)
                         readonly property var gridPanels:
                             (section.panels || []).filter(p => !p.fullWidth)
-
-                        StyledText {
-                            text: section.name || ""
-                            font.pixelSize: Theme.fontSizeLarge
-                            font.weight: Font.Bold
-                            color: Theme.surfaceText
-                            leftPadding: Theme.spacingXS
-                        }
 
                         // Full-width row above the 2-column grid: dual-ring
                         // gauges and anything else that needs the full panel
