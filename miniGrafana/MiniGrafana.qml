@@ -112,6 +112,16 @@ PluginComponent {
         }
     }
 
+    // Format the secondary value using the secondary* keys on the panel, so the
+    // detail line under a gauge can use a different unit/format than the main.
+    function formatSecondary(panel, n) {
+        return formatValue({
+            unit:     panel.secondaryUnit,
+            format:   panel.secondaryFormat,
+            decimals: panel.secondaryDecimals
+        }, n);
+    }
+
     // Execute a row action defined in panels.json:
     //   { label, icon, command:[...], terminal?, toast?, confirm? }
     //
@@ -236,6 +246,20 @@ PluginComponent {
                 spacing: Theme.spacingM
                 padding: Theme.spacingM
 
+                // Header strip: same BarMetric specs as the dankbar pill, laid
+                // out horizontally at the top of the popout. Gives the popout
+                // some context framing (host uptime, scrape health, …) before
+                // diving into the section grids.
+                Row {
+                    visible: (root.dashboard.header || []).length > 0
+                    width: popoutColumn.width - Theme.spacingM * 2
+                    spacing: Theme.spacingL
+                    Repeater {
+                        model: root.dashboard.header || []
+                        delegate: BarMetric { spec: modelData }
+                    }
+                }
+
                 Repeater {
                     model: root.dashboard.sections || []
                     delegate: Column {
@@ -272,6 +296,128 @@ PluginComponent {
         }
     }
 
+    // ── CircleGauge ──────────────────────────────────────────────
+    // Material-style ring gauge with a glow halo, lifted from DMS's
+    // ProcessListPopout.CircleGauge. `value` is 0..1.
+    component CircleGauge: Item {
+        id: gaugeRoot
+
+        property real value: 0
+        property string label: ""
+        property string sublabel: ""
+        property string detail: ""
+        property color accentColor: Theme.primary
+        property color detailColor: Theme.surfaceVariantText
+
+        readonly property real thickness: Math.max(4, Math.min(width, height) / 15)
+        readonly property real glowExtra: thickness * 1.4
+        readonly property real arcPadding: (thickness + glowExtra) / 2
+        readonly property real innerDiameter: width - (arcPadding + thickness + glowExtra) * 2
+        readonly property real maxTextWidth: innerDiameter * 0.9
+        readonly property real baseLabelSize: Math.round(width * 0.18)
+        readonly property real labelSize: Math.round(Math.min(baseLabelSize, maxTextWidth / Math.max(1, label.length * 0.65)))
+        readonly property real sublabelSize: Math.round(Math.min(width * 0.13, maxTextWidth / Math.max(1, sublabel.length * 0.7)))
+        readonly property real detailSize: Math.round(Math.min(width * 0.12, maxTextWidth / Math.max(1, detail.length * 0.65)))
+
+        property real animValue: 0
+        onValueChanged: animValue = Math.min(1, Math.max(0, value))
+        Behavior on animValue {
+            NumberAnimation { duration: Theme.mediumDuration; easing.type: Easing.OutCubic }
+        }
+        Component.onCompleted: animValue = Math.min(1, Math.max(0, value))
+
+        Canvas {
+            id: glowCanvas
+            anchors.fill: parent
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.reset();
+                const cx = width / 2, cy = height / 2;
+                const radius = (Math.min(width, height) / 2) - gaugeRoot.arcPadding;
+                const startAngle = -Math.PI * 0.5;
+                const endAngle = Math.PI * 1.5;
+                ctx.lineCap = "round";
+                if (gaugeRoot.animValue > 0) {
+                    const prog = startAngle + (endAngle - startAngle) * gaugeRoot.animValue;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, radius, startAngle, prog);
+                    ctx.strokeStyle = Qt.rgba(gaugeRoot.accentColor.r, gaugeRoot.accentColor.g, gaugeRoot.accentColor.b, 0.2);
+                    ctx.lineWidth = gaugeRoot.thickness + gaugeRoot.glowExtra;
+                    ctx.stroke();
+                }
+            }
+            Connections {
+                target: gaugeRoot
+                function onAnimValueChanged()   { glowCanvas.requestPaint(); }
+                function onAccentColorChanged() { glowCanvas.requestPaint(); }
+                function onWidthChanged()       { glowCanvas.requestPaint(); }
+                function onHeightChanged()      { glowCanvas.requestPaint(); }
+            }
+            Component.onCompleted: requestPaint()
+        }
+
+        Canvas {
+            id: arcCanvas
+            anchors.fill: parent
+            onPaint: {
+                const ctx = getContext("2d");
+                ctx.reset();
+                const cx = width / 2, cy = height / 2;
+                const radius = (Math.min(width, height) / 2) - gaugeRoot.arcPadding;
+                const startAngle = -Math.PI * 0.5;
+                const endAngle = Math.PI * 1.5;
+                ctx.lineCap = "round";
+                ctx.beginPath();
+                ctx.arc(cx, cy, radius, startAngle, endAngle);
+                ctx.strokeStyle = Qt.rgba(gaugeRoot.accentColor.r, gaugeRoot.accentColor.g, gaugeRoot.accentColor.b, 0.1);
+                ctx.lineWidth = gaugeRoot.thickness;
+                ctx.stroke();
+                if (gaugeRoot.animValue > 0) {
+                    const prog = startAngle + (endAngle - startAngle) * gaugeRoot.animValue;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, radius, startAngle, prog);
+                    ctx.strokeStyle = gaugeRoot.accentColor;
+                    ctx.lineWidth = gaugeRoot.thickness;
+                    ctx.stroke();
+                }
+            }
+            Connections {
+                target: gaugeRoot
+                function onAnimValueChanged()   { arcCanvas.requestPaint(); }
+                function onAccentColorChanged() { arcCanvas.requestPaint(); }
+                function onWidthChanged()       { arcCanvas.requestPaint(); }
+                function onHeightChanged()      { arcCanvas.requestPaint(); }
+            }
+            Component.onCompleted: requestPaint()
+        }
+
+        Column {
+            anchors.centerIn: parent
+            spacing: 1
+            StyledText {
+                text: gaugeRoot.label
+                font.pixelSize: gaugeRoot.labelSize
+                font.weight: Font.Bold
+                color: Theme.surfaceText
+                anchors.horizontalCenter: parent.horizontalCenter
+            }
+            StyledText {
+                text: gaugeRoot.sublabel
+                font.pixelSize: gaugeRoot.sublabelSize
+                font.weight: Font.Medium
+                color: gaugeRoot.accentColor
+                anchors.horizontalCenter: parent.horizontalCenter
+            }
+            StyledText {
+                text: gaugeRoot.detail
+                font.pixelSize: gaugeRoot.detailSize
+                color: gaugeRoot.detailColor
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: gaugeRoot.detail.length > 0
+            }
+        }
+    }
+
     // ── PanelCard ────────────────────────────────────────────────
     component PanelCard: Rectangle {
         id: card
@@ -283,7 +429,7 @@ PluginComponent {
         width: cardWidth
         height: panel.type === "list"
             ? (44 + (panel.limit || 5) * 24 + (expandedRow >= 0 ? _actionsRowHeight : 0))
-            : 116
+            : (panel.type === "gauge" ? 180 : 116)
         radius: Theme.cornerRadius
         color: Theme.surfaceContainer
         border.color: Theme.outline || Qt.rgba(0, 0, 0, 0.1)
@@ -295,6 +441,10 @@ PluginComponent {
         property var seriesValues: []
         property var listRows: []
         property string lastError: ""
+        // Optional second subscription for `gauge` panels — fills the detail
+        // line under the ring with whatever `secondaryQuery` resolves to.
+        property string _secondarySubToken: ""
+        property real currentSecondaryValue: NaN
         // Index of the row whose action menu is currently expanded, or -1.
         property int expandedRow: -1
 
@@ -308,6 +458,10 @@ PluginComponent {
             if (_subToken) {
                 root.metricsClient.unsubscribe(_subToken);
                 _subToken = "";
+            }
+            if (_secondarySubToken) {
+                root.metricsClient.unsubscribe(_secondarySubToken);
+                _secondarySubToken = "";
             }
         }
 
@@ -335,6 +489,18 @@ PluginComponent {
                     card._consumeStream(payload);
                 }
             );
+
+            if (panel.secondaryQuery) {
+                _secondarySubToken = root.metricsClient.subscribe(
+                    { query: panel.secondaryQuery, window: window, step: step },
+                    function(payload) {
+                        if (payload.error) return;
+                        const s = payload.series || [];
+                        if (s.length === 0) { card.currentSecondaryValue = NaN; return; }
+                        card.currentSecondaryValue = root.reduceSeries(s[0].values || [], panel.secondaryReduceFunc || panel.reduceFunc);
+                    }
+                );
+            }
         }
 
         function _consumeStream(payload) {
@@ -370,6 +536,8 @@ PluginComponent {
             spacing: Theme.spacingXS
 
             StyledText {
+                visible: card.panel.type !== "gauge"
+                height: visible ? implicitHeight : 0
                 text: card.panel.title || ""
                 font.pixelSize: Theme.fontSizeSmall
                 color: Theme.surfaceVariantText
@@ -377,12 +545,45 @@ PluginComponent {
                 elide: Text.ElideRight
             }
 
+            // Gauge: ring with main % + sublabel (title) + detail (secondaryQuery).
+            // `panel.max` (default 100) is what the ring is normalised against.
+            Item {
+                visible: card.panel.type === "gauge"
+                width: parent.width
+                height: parent.height - parent.spacing - (parent.children[0].height || 0) - Theme.spacingXS
+
+                readonly property real maxVal: card.panel.max || 100
+                readonly property bool hasAction: (card.panel.actions || []).length > 0
+
+                CircleGauge {
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width, parent.height)
+                    height: width
+                    accentColor: card.lastError ? Theme.error : root.colorOf(card.panel)
+                    detailColor: Theme.surfaceVariantText
+                    value: isFinite(card.currentValue) ? (card.currentValue / parent.maxVal) : 0
+                    label: card.lastError ? "err" : root.formatValue(card.panel, card.currentValue)
+                    sublabel: card.panel.title || ""
+                    detail: card.panel.secondaryQuery && isFinite(card.currentSecondaryValue)
+                        ? root.formatSecondary(card.panel, card.currentSecondaryValue)
+                        : ""
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: parent.hasAction
+                    hoverEnabled: enabled
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.runAction((card.panel.actions || [])[0], null)
+                }
+            }
+
             // Stat: big number + sparkline. When the panel declares an
             // `actions:[...]` array, clicking anywhere on the stat fires the
             // first action — stats are single-valued so a one-shot drilldown
             // is the natural interaction.
             Item {
-                visible: card.panel.type !== "list"
+                visible: card.panel.type !== "list" && card.panel.type !== "gauge"
                 width: parent.width
                 height: parent.height - parent.spacing - (parent.children[0].height || 0) - Theme.spacingXS
 
