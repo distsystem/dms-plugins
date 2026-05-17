@@ -267,6 +267,10 @@ PluginComponent {
                         spacing: Theme.spacingS
 
                         property var section: modelData
+                        readonly property var fullWidthPanels:
+                            (section.panels || []).filter(p => p.fullWidth)
+                        readonly property var gridPanels:
+                            (section.panels || []).filter(p => !p.fullWidth)
 
                         StyledText {
                             text: section.name || ""
@@ -276,6 +280,21 @@ PluginComponent {
                             leftPadding: Theme.spacingXS
                         }
 
+                        // Full-width row above the 2-column grid: dual-ring
+                        // gauges and anything else that needs the full panel
+                        // width live here.
+                        Column {
+                            width: parent.width
+                            spacing: Theme.spacingM
+                            Repeater {
+                                model: parent.parent.fullWidthPanels
+                                delegate: PanelCard {
+                                    panel: modelData
+                                    cardWidth: parent.width
+                                }
+                            }
+                        }
+
                         Grid {
                             width: parent.width
                             columns: 2
@@ -283,7 +302,7 @@ PluginComponent {
                             rowSpacing: Theme.spacingM
 
                             Repeater {
-                                model: section.panels || []
+                                model: parent.parent.gridPanels
                                 delegate: PanelCard {
                                     panel: modelData
                                     cardWidth: (parent.width - Theme.spacingM) / 2
@@ -418,6 +437,81 @@ PluginComponent {
         }
     }
 
+    // ── GaugeUnit ────────────────────────────────────────────────
+    // A single ring + its own subscription, so a gauge panel can pack 2 or
+    // more rings side-by-side (CPU + Memory in one card, etc.). Each unit
+    // takes a spec with the same per-gauge keys (`query`, `secondaryQuery`,
+    // `max`, `unit`/`format`/`decimals`, `secondary*`, `title`, `actions`).
+    component GaugeUnit: Item {
+        id: gaugeUnit
+        property var spec: ({})
+        property string _subToken: ""
+        property string _secondarySubToken: ""
+        property real currentValue: NaN
+        property real currentSecondaryValue: NaN
+
+        readonly property real maxVal: spec.max || 100
+        readonly property bool hasAction: (spec.actions || []).length > 0
+
+        CircleGauge {
+            anchors.centerIn: parent
+            width: Math.min(parent.width, parent.height)
+            height: width
+            accentColor: root.colorOf(gaugeUnit.spec)
+            detailColor: Theme.surfaceVariantText
+            value: isFinite(gaugeUnit.currentValue)
+                ? (gaugeUnit.currentValue / gaugeUnit.maxVal) : 0
+            label: root.formatValue(gaugeUnit.spec, gaugeUnit.currentValue)
+            sublabel: gaugeUnit.spec.title || ""
+            detail: gaugeUnit.spec.secondaryQuery && isFinite(gaugeUnit.currentSecondaryValue)
+                ? root.formatSecondary(gaugeUnit.spec, gaugeUnit.currentSecondaryValue)
+                : ""
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            enabled: gaugeUnit.hasAction
+            hoverEnabled: enabled
+            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: root.runAction((gaugeUnit.spec.actions || [])[0], null)
+        }
+
+        Component.onCompleted: _resubscribe()
+        Component.onDestruction: _unsubscribe()
+        onSpecChanged: _resubscribe()
+
+        function _unsubscribe() {
+            if (_subToken) { root.metricsClient.unsubscribe(_subToken); _subToken = ""; }
+            if (_secondarySubToken) { root.metricsClient.unsubscribe(_secondarySubToken); _secondarySubToken = ""; }
+        }
+        function _resubscribe() {
+            _unsubscribe();
+            if (!spec || !spec.query) return;
+            const win = spec.window || root.dashboard.window || 300;
+            const step = spec.step || root.dashboard.step || "30s";
+            _subToken = root.metricsClient.subscribe(
+                { query: spec.query, window: win, step: step },
+                function(payload) {
+                    if (payload.error) { gaugeUnit.currentValue = NaN; return; }
+                    const s = payload.series || [];
+                    if (s.length === 0) { gaugeUnit.currentValue = NaN; return; }
+                    gaugeUnit.currentValue = root.reduceSeries(s[0].values || [], spec.reduceFunc);
+                }
+            );
+            if (spec.secondaryQuery) {
+                _secondarySubToken = root.metricsClient.subscribe(
+                    { query: spec.secondaryQuery, window: win, step: step },
+                    function(payload) {
+                        if (payload.error) { gaugeUnit.currentSecondaryValue = NaN; return; }
+                        const s = payload.series || [];
+                        if (s.length === 0) { gaugeUnit.currentSecondaryValue = NaN; return; }
+                        gaugeUnit.currentSecondaryValue = root.reduceSeries(s[0].values || [], spec.secondaryReduceFunc || spec.reduceFunc);
+                    }
+                );
+            }
+        }
+    }
+
     // ── PanelCard ────────────────────────────────────────────────
     component PanelCard: Rectangle {
         id: card
@@ -429,7 +523,7 @@ PluginComponent {
         width: cardWidth
         height: panel.type === "list"
             ? (44 + (panel.limit || 5) * 24 + (expandedRow >= 0 ? _actionsRowHeight : 0))
-            : (panel.type === "gauge" ? 180 : 116)
+            : 116
         radius: Theme.cornerRadius
         color: Theme.surfaceContainer
         border.color: Theme.outline || Qt.rgba(0, 0, 0, 0.1)
@@ -467,7 +561,10 @@ PluginComponent {
 
         function _resubscribe() {
             _unsubscribe();
-            if (!panel || !panel.query) return;
+            // Gauge panels delegate subscription to each GaugeUnit so a panel
+            // with multiple rings still works.
+            if (!panel || panel.type === "gauge") return;
+            if (!panel.query) return;
 
             if (panel.instant) {
                 // List panels typically use topk() which is meaningful only as an instant query.
@@ -545,36 +642,26 @@ PluginComponent {
                 elide: Text.ElideRight
             }
 
-            // Gauge: ring with main % + sublabel (title) + detail (secondaryQuery).
-            // `panel.max` (default 100) is what the ring is normalised against.
+            // Gauge: one or more rings side-by-side. The panel may either
+            // declare `gauges: [{...},{...}]` for an explicit multi-ring
+            // layout (CPU+Memory in a single card) or omit it and let the
+            // panel itself act as a single gauge spec (legacy single-ring).
             Item {
                 visible: card.panel.type === "gauge"
                 width: parent.width
                 height: parent.height - parent.spacing - (parent.children[0].height || 0) - Theme.spacingXS
 
-                readonly property real maxVal: card.panel.max || 100
-                readonly property bool hasAction: (card.panel.actions || []).length > 0
-
-                CircleGauge {
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width, parent.height)
-                    height: width
-                    accentColor: card.lastError ? Theme.error : root.colorOf(card.panel)
-                    detailColor: Theme.surfaceVariantText
-                    value: isFinite(card.currentValue) ? (card.currentValue / parent.maxVal) : 0
-                    label: card.lastError ? "err" : root.formatValue(card.panel, card.currentValue)
-                    sublabel: card.panel.title || ""
-                    detail: card.panel.secondaryQuery && isFinite(card.currentSecondaryValue)
-                        ? root.formatSecondary(card.panel, card.currentSecondaryValue)
-                        : ""
-                }
-
-                MouseArea {
+                RowLayout {
                     anchors.fill: parent
-                    enabled: parent.hasAction
-                    hoverEnabled: enabled
-                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: root.runAction((card.panel.actions || [])[0], null)
+                    spacing: Theme.spacingS
+                    Repeater {
+                        model: card.panel.gauges || [card.panel]
+                        delegate: GaugeUnit {
+                            spec: modelData
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                        }
+                    }
                 }
             }
 
