@@ -112,17 +112,28 @@ PluginComponent {
         }
     }
 
-    // Execute a row action defined in panels.json: { label, icon, command:[...], terminal? }.
-    // `{{label}}` / `{{value}}` in argv are substituted from the clicked row before exec.
+    // Execute a row action defined in panels.json:
+    //   { label, icon, command:[...], terminal?, toast?, confirm? }
+    //
+    // Substitution: `{{label}}` / `{{value}}` in argv and toast are replaced
+    // from the clicked row. `confirm: true` is honoured by the menu delegate
+    // (armed-state two-click pattern), so by the time runAction is invoked
+    // the user has already confirmed.
+    //
+    // Note: `action.command` arrives as a QVariantList (JSON.parse → QML
+    // property var boundary), which fails `Array.isArray` even though it
+    // iterates and has `.length`. `Array.from(...)` normalises it back to a
+    // real JS Array so .map and spread work.
     function runAction(action, row) {
-        if (!action || !Array.isArray(action.command) || action.command.length === 0) return;
+        if (!action || !action.command || action.command.length === undefined || action.command.length === 0) return;
         const subst = s => String(s)
             .replace(/\{\{label\}\}/g, (row && row.label) || "")
             .replace(/\{\{value\}\}/g, (row && row.value !== undefined) ? String(row.value) : "");
-        const argv = action.command.map(subst);
+        const argv = Array.from(action.command).map(subst);
         const cmd = action.terminal ? ["xdg-terminal-exec", ...argv] : argv;
         console.info("miniGrafana: exec " + JSON.stringify(cmd));
         Quickshell.execDetached(cmd);
+        if (action.toast) ToastService.showInfo(subst(action.toast));
     }
 
     // ── bar pill ─────────────────────────────────────────────────
@@ -411,12 +422,21 @@ PluginComponent {
                             Repeater {
                                 model: rowItem.isExpanded ? (card.panel.actions || []) : []
                                 delegate: Rectangle {
+                                    id: menuItem
+                                    // For `confirm: true` actions, the first click sets `armed`
+                                    // (icon → warning, text → "Confirm <label>", bg → error tint);
+                                    // a second click within the same expansion runs it. Reopening
+                                    // the menu rebuilds the delegate, which resets `armed` to false.
+                                    property bool armed: false
+
                                     width: parent.width
                                     height: 20
                                     radius: Theme.cornerRadiusSmall || 4
-                                    color: actionHover.containsMouse
-                                        ? (Theme.surfaceContainerHighest || Theme.surfaceVariant)
-                                        : "transparent"
+                                    color: menuItem.armed
+                                        ? Qt.rgba(Theme.error.r, Theme.error.g, Theme.error.b, 0.18)
+                                        : (actionHover.containsMouse
+                                            ? (Theme.surfaceContainerHighest || Theme.surfaceVariant)
+                                            : "transparent")
 
                                     Row {
                                         anchors.fill: parent
@@ -425,15 +445,17 @@ PluginComponent {
                                         spacing: Theme.spacingS
                                         DankIcon {
                                             anchors.verticalCenter: parent.verticalCenter
-                                            name: modelData.icon || "play_arrow"
+                                            name: menuItem.armed ? "warning" : (modelData.icon || "play_arrow")
                                             size: 14
-                                            color: Theme.surfaceVariantText
+                                            color: menuItem.armed ? Theme.error : Theme.surfaceVariantText
                                         }
                                         StyledText {
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: modelData.label || "(action)"
+                                            text: menuItem.armed
+                                                ? ("Confirm " + (modelData.label || "action"))
+                                                : (modelData.label || "(action)")
                                             font.pixelSize: Theme.fontSizeSmall
-                                            color: Theme.surfaceText
+                                            color: menuItem.armed ? Theme.error : Theme.surfaceText
                                         }
                                     }
 
@@ -443,6 +465,10 @@ PluginComponent {
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
                                         onClicked: {
+                                            if (modelData.confirm && !menuItem.armed) {
+                                                menuItem.armed = true;
+                                                return;
+                                            }
                                             root.runAction(modelData, card.listRows[rowItem.rowIndex]);
                                             card.expandedRow = -1;
                                         }

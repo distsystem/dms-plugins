@@ -14,8 +14,8 @@
                     "reduceFunc": "lastNotNull",
                     "color": "primary",
                     "actions": [
-                        { "label": "Open btop", "icon": "monitor_heart", "terminal": true,
-                          "command": ["btop"] }
+                        { "label": "Plot in VMUI", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1h&g0.expr=sum(rate(namedprocess_namegroup_cpu_seconds_total%5B1m%5D))%20*%20100%20%2F%20scalar(count(node_cpu_seconds_total%7Bmode%3D%22idle%22%7D))"] }
                     ]
                 },
                 {
@@ -26,8 +26,8 @@
                     "reduceFunc": "lastNotNull",
                     "color": "primary",
                     "actions": [
-                        { "label": "Open btop", "icon": "monitor_heart", "terminal": true,
-                          "command": ["btop"] }
+                        { "label": "Plot in VMUI", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1h&g0.expr=sum(namedprocess_namegroup_memory_bytes%7Bmemtype%3D%22resident%22%7D)"] }
                     ]
                 },
                 {
@@ -41,10 +41,11 @@
                     "decimals": 2,
                     "color": "primary",
                     "actions": [
-                        { "label": "Filter in btop", "icon": "search", "terminal": true,
-                          "command": ["btop", "-f", "{{label}}"] },
-                        { "label": "Show pids",      "icon": "list",   "terminal": true,
-                          "command": ["sh", "-c", "pgrep -af -- \"$0\" ; echo ; read -p '[enter to close] '", "{{label}}"] }
+                        { "label": "Plot in VMUI", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=15m&g0.expr=rate(namedprocess_namegroup_cpu_seconds_total%7Bgroupname%3D%22{{label}}%22%7D%5B1m%5D)"] },
+                        { "label": "Kill matching", "icon": "delete", "confirm": true,
+                          "command": ["pkill", "-x", "--", "{{label}}"],
+                          "toast": "Sent SIGTERM to processes named {{label}}" }
                     ]
                 },
                 {
@@ -57,10 +58,11 @@
                     "format": "bytes",
                     "color": "secondary",
                     "actions": [
-                        { "label": "Filter in btop", "icon": "search", "terminal": true,
-                          "command": ["btop", "-f", "{{label}}"] },
-                        { "label": "Show pids",      "icon": "list",   "terminal": true,
-                          "command": ["sh", "-c", "pgrep -af -- \"$0\" ; echo ; read -p '[enter to close] '", "{{label}}"] }
+                        { "label": "Plot in VMUI", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=15m&g0.expr=namedprocess_namegroup_memory_bytes%7Bgroupname%3D%22{{label}}%22%2Cmemtype%3D%22resident%22%7D"] },
+                        { "label": "Kill matching", "icon": "delete", "confirm": true,
+                          "command": ["pkill", "-x", "--", "{{label}}"],
+                          "toast": "Sent SIGTERM to processes named {{label}}" }
                     ]
                 }
             ]
@@ -76,8 +78,8 @@
                     "reduceFunc": "lastNotNull",
                     "color": "primary",
                     "actions": [
-                        { "label": "List podman quadlet units", "icon": "list", "terminal": true,
-                          "command": ["sh", "-c", "systemctl --user list-units --type=service --state=running '*.service' ; echo ; read -p '[enter to close] '"] }
+                        { "label": "Plot in VMUI", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1h&g0.expr=count(container_last_seen%7Bid%3D~%22%2Fuser.slice%2F.*%2Fpodman.slice%2F%5B%5E%2F%5D%2B.service%24%22%7D)"] }
                     ]
                 },
                 {
@@ -88,8 +90,8 @@
                     "reduceFunc": "max",
                     "color": "error",
                     "actions": [
-                        { "label": "Recent OOM-kills (journal)", "icon": "warning", "terminal": true,
-                          "command": ["sh", "-c", "journalctl --since '1 hour ago' -g 'oom-kill|Out of memory' --no-pager ; echo ; read -p '[enter to close] '"] }
+                        { "label": "Plot OOM by container", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=24h&g0.expr=topk(10%2C%20sum%20by(name)%20(label_replace(increase(container_oom_events_total%5B1h%5D)%2C%20%22name%22%2C%20%22%241%22%2C%20%22id%22%2C%20%22.*%2F%5B%5E%2F%5D%2B%2F(%5B%5E%2F%5D%2B).service%22)))"] }
                     ]
                 },
                 {
@@ -103,14 +105,14 @@
                     "decimals": 2,
                     "color": "primary",
                     "actions": [
-                        { "label": "Logs",    "icon": "description", "terminal": true,
-                          "command": ["journalctl", "--user", "-u", "{{label}}.service", "-f", "--no-pager"] },
+                        { "label": "Plot in VMUI", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=15m&g0.expr=rate(container_cpu_usage_seconds_total%7Bid%3D~%22.*%2F{{label}}.service%24%22%2Ccpu%3D%22total%22%7D%5B1m%5D)"] },
                         { "label": "Restart", "icon": "refresh",
-                          "command": ["systemctl", "--user", "restart", "{{label}}"] },
-                        { "label": "Stop",    "icon": "stop_circle",
-                          "command": ["systemctl", "--user", "stop", "{{label}}"] },
-                        { "label": "Exec sh", "icon": "terminal", "terminal": true,
-                          "command": ["podman", "exec", "-it", "systemd-{{label}}", "sh"] }
+                          "command": ["systemctl", "--user", "restart", "{{label}}"],
+                          "toast": "Restarting {{label}}" },
+                        { "label": "Stop",    "icon": "stop_circle", "confirm": true,
+                          "command": ["systemctl", "--user", "stop", "{{label}}"],
+                          "toast": "Stopped {{label}}" }
                     ]
                 },
                 {
@@ -123,14 +125,14 @@
                     "format": "bytes",
                     "color": "secondary",
                     "actions": [
-                        { "label": "Logs",    "icon": "description", "terminal": true,
-                          "command": ["journalctl", "--user", "-u", "{{label}}.service", "-f", "--no-pager"] },
+                        { "label": "Plot in VMUI", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1h&g0.expr=container_memory_working_set_bytes%7Bid%3D~%22.*%2F{{label}}.service%24%22%7D"] },
                         { "label": "Restart", "icon": "refresh",
-                          "command": ["systemctl", "--user", "restart", "{{label}}"] },
-                        { "label": "Stop",    "icon": "stop_circle",
-                          "command": ["systemctl", "--user", "stop", "{{label}}"] },
-                        { "label": "Exec sh", "icon": "terminal", "terminal": true,
-                          "command": ["podman", "exec", "-it", "systemd-{{label}}", "sh"] }
+                          "command": ["systemctl", "--user", "restart", "{{label}}"],
+                          "toast": "Restarting {{label}}" },
+                        { "label": "Stop",    "icon": "stop_circle", "confirm": true,
+                          "command": ["systemctl", "--user", "stop", "{{label}}"],
+                          "toast": "Stopped {{label}}" }
                     ]
                 }
             ]
