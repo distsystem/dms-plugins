@@ -23,6 +23,32 @@
             "reduceFunc": "lastNotNull"
         }
     ],
+    "headerGauges": [
+        {
+            "title": "CPU",
+            "query": "sum(rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 100 / scalar(count(node_cpu_seconds_total{mode=\"idle\"}))",
+            "unit": "%", "decimals": 0, "max": 100,
+            "reduceFunc": "lastNotNull", "color": "primary",
+            "secondaryQuery": "avg(node_hwmon_temp_celsius)",
+            "secondaryUnit": "°C", "secondaryDecimals": 0,
+            "actions": [
+                { "label": "Plot in VMUI", "icon": "open_in_new",
+                  "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1h&g0.expr=sum(rate(namedprocess_namegroup_cpu_seconds_total%5B1m%5D))%20*%20100%20%2F%20scalar(count(node_cpu_seconds_total%7Bmode%3D%22idle%22%7D))"] }
+            ]
+        },
+        {
+            "title": "Memory",
+            "query": "sum(namedprocess_namegroup_memory_bytes{memtype=\"resident\"}) / scalar(node_memory_MemTotal_bytes) * 100",
+            "unit": "%", "decimals": 0, "max": 100,
+            "reduceFunc": "lastNotNull", "color": "primary",
+            "secondaryQuery": "sum(namedprocess_namegroup_memory_bytes{memtype=\"resident\"})",
+            "secondaryFormat": "bytes",
+            "actions": [
+                { "label": "Plot in VMUI", "icon": "open_in_new",
+                  "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1h&g0.expr=sum(namedprocess_namegroup_memory_bytes%7Bmemtype%3D%22resident%22%7D)"] }
+            ]
+        }
+    ],
     "bar": [
         {
             "query": "100 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[1m])) * 100",
@@ -43,36 +69,6 @@
         {
             "name": "Processes",
             "panels": [
-                {
-                    "type": "gauge",
-                    "fullWidth": true,
-                    "gauges": [
-                        {
-                            "title": "CPU",
-                            "query": "sum(rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 100 / scalar(count(node_cpu_seconds_total{mode=\"idle\"}))",
-                            "unit": "%", "decimals": 0, "max": 100,
-                            "reduceFunc": "lastNotNull", "color": "primary",
-                            "secondaryQuery": "avg(node_hwmon_temp_celsius)",
-                            "secondaryUnit": "°C", "secondaryDecimals": 0,
-                            "actions": [
-                                { "label": "Plot in VMUI", "icon": "open_in_new",
-                                  "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1h&g0.expr=sum(rate(namedprocess_namegroup_cpu_seconds_total%5B1m%5D))%20*%20100%20%2F%20scalar(count(node_cpu_seconds_total%7Bmode%3D%22idle%22%7D))"] }
-                            ]
-                        },
-                        {
-                            "title": "Memory",
-                            "query": "sum(namedprocess_namegroup_memory_bytes{memtype=\"resident\"}) / scalar(node_memory_MemTotal_bytes) * 100",
-                            "unit": "%", "decimals": 0, "max": 100,
-                            "reduceFunc": "lastNotNull", "color": "primary",
-                            "secondaryQuery": "sum(namedprocess_namegroup_memory_bytes{memtype=\"resident\"})",
-                            "secondaryFormat": "bytes",
-                            "actions": [
-                                { "label": "Plot in VMUI", "icon": "open_in_new",
-                                  "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1h&g0.expr=sum(namedprocess_namegroup_memory_bytes%7Bmemtype%3D%22resident%22%7D)"] }
-                            ]
-                        }
-                    ]
-                },
                 {
                     "type": "list",
                     "title": "Top CPU (process group)",

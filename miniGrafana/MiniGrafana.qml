@@ -246,17 +246,35 @@ PluginComponent {
                 spacing: Theme.spacingM
                 padding: Theme.spacingM
 
-                // Header strip: same BarMetric specs as the dankbar pill, laid
-                // out horizontally at the top of the popout. Gives the popout
-                // some context framing (host uptime, scrape health, …) before
-                // diving into the section grids.
-                Row {
+                // Header strip: left half holds BarMetric pills (uptime,
+                // scrape health, …); right half holds compact GaugeUnit rings
+                // (CPU/Memory) — gives the popout a dashboard-style overview
+                // before diving into the section grids, without burning a
+                // full-width banner on a 2-ring card.
+                RowLayout {
                     visible: (root.dashboard.header || []).length > 0
+                        || (root.dashboard.headerGauges || []).length > 0
                     width: popoutColumn.width - Theme.spacingM * 2
                     spacing: Theme.spacingL
-                    Repeater {
-                        model: root.dashboard.header || []
-                        delegate: BarMetric { spec: modelData }
+
+                    Row {
+                        spacing: Theme.spacingL
+                        Repeater {
+                            model: root.dashboard.header || []
+                            delegate: BarMetric { spec: modelData }
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Row {
+                        spacing: Theme.spacingS
+                        Repeater {
+                            model: root.dashboard.headerGauges || []
+                            delegate: GaugeUnit {
+                                spec: modelData
+                                width: 84
+                                height: 84
+                            }
+                        }
                     }
                 }
 
