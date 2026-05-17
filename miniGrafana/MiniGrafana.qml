@@ -276,11 +276,21 @@ PluginComponent {
                 radius: Theme.cornerRadius
                 color: Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, 0.15)
                 anchors.verticalCenter: parent.verticalCenter
+                // SystemLogo auto-detects the distro logo from /etc/os-release,
+                // with a NerdFont fallback for distros that ship one. Falls
+                // through to a plain DankIcon if `spec.icon` is set, so users
+                // can still override per-panel.
+                SystemLogo {
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    visible: !hostCard.spec.icon
+                }
                 DankIcon {
                     anchors.centerIn: parent
-                    name: hostCard.spec.icon || "monitoring"
+                    name: hostCard.spec.icon || ""
                     size: 30
                     color: Theme.primary
+                    visible: !!hostCard.spec.icon
                 }
             }
 

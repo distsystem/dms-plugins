@@ -2,7 +2,6 @@
     "window": 300,
     "step": "30s",
     "headerCard": {
-        "icon": "monitoring",
         "title":    { "query": "node_uname_info", "labelField": "nodename" },
         "subtitle": { "query": "node_uname_info", "labelField": "release"  },
         "meta": [
