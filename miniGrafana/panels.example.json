@@ -14,8 +14,8 @@
                     "reduceFunc": "lastNotNull",
                     "color": "primary",
                     "actions": [
-                        { "label": "Open htop", "icon": "monitor_heart", "terminal": true,
-                          "command": ["htop"] }
+                        { "label": "Open btop", "icon": "monitor_heart", "terminal": true,
+                          "command": ["btop"] }
                     ]
                 },
                 {
@@ -26,8 +26,8 @@
                     "reduceFunc": "lastNotNull",
                     "color": "primary",
                     "actions": [
-                        { "label": "Open htop sorted by RES", "icon": "monitor_heart", "terminal": true,
-                          "command": ["htop", "-s", "M_RESIDENT"] }
+                        { "label": "Open btop", "icon": "monitor_heart", "terminal": true,
+                          "command": ["btop"] }
                     ]
                 },
                 {
@@ -41,8 +41,8 @@
                     "decimals": 2,
                     "color": "primary",
                     "actions": [
-                        { "label": "Filter in htop", "icon": "search", "terminal": true,
-                          "command": ["htop", "-F", "{{label}}"] },
+                        { "label": "Filter in btop", "icon": "search", "terminal": true,
+                          "command": ["btop", "-f", "{{label}}"] },
                         { "label": "Show pids",      "icon": "list",   "terminal": true,
                           "command": ["sh", "-c", "pgrep -af -- \"$0\" ; echo ; read -p '[enter to close] '", "{{label}}"] }
                     ]
@@ -57,8 +57,8 @@
                     "format": "bytes",
                     "color": "secondary",
                     "actions": [
-                        { "label": "Filter in htop", "icon": "search", "terminal": true,
-                          "command": ["htop", "-F", "{{label}}"] },
+                        { "label": "Filter in btop", "icon": "search", "terminal": true,
+                          "command": ["btop", "-f", "{{label}}"] },
                         { "label": "Show pids",      "icon": "list",   "terminal": true,
                           "command": ["sh", "-c", "pgrep -af -- \"$0\" ; echo ; read -p '[enter to close] '", "{{label}}"] }
                     ]
