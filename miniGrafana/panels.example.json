@@ -12,7 +12,11 @@
                     "unit": "%",
                     "decimals": 1,
                     "reduceFunc": "lastNotNull",
-                    "color": "primary"
+                    "color": "primary",
+                    "actions": [
+                        { "label": "Open htop", "icon": "monitor_heart", "terminal": true,
+                          "command": ["htop"] }
+                    ]
                 },
                 {
                     "type": "stat",
@@ -20,7 +24,11 @@
                     "query": "sum(namedprocess_namegroup_memory_bytes{memtype=\"resident\"})",
                     "format": "bytes",
                     "reduceFunc": "lastNotNull",
-                    "color": "primary"
+                    "color": "primary",
+                    "actions": [
+                        { "label": "Open htop sorted by RES", "icon": "monitor_heart", "terminal": true,
+                          "command": ["htop", "-s", "M_RESIDENT"] }
+                    ]
                 },
                 {
                     "type": "list",
@@ -31,7 +39,13 @@
                     "limit": 5,
                     "unit": "%",
                     "decimals": 2,
-                    "color": "primary"
+                    "color": "primary",
+                    "actions": [
+                        { "label": "Filter in htop", "icon": "search", "terminal": true,
+                          "command": ["htop", "-F", "{{label}}"] },
+                        { "label": "Show pids",      "icon": "list",   "terminal": true,
+                          "command": ["sh", "-c", "pgrep -af -- \"$0\" ; echo ; read -p '[enter to close] '", "{{label}}"] }
+                    ]
                 },
                 {
                     "type": "list",
@@ -41,7 +55,13 @@
                     "labelField": "groupname",
                     "limit": 5,
                     "format": "bytes",
-                    "color": "secondary"
+                    "color": "secondary",
+                    "actions": [
+                        { "label": "Filter in htop", "icon": "search", "terminal": true,
+                          "command": ["htop", "-F", "{{label}}"] },
+                        { "label": "Show pids",      "icon": "list",   "terminal": true,
+                          "command": ["sh", "-c", "pgrep -af -- \"$0\" ; echo ; read -p '[enter to close] '", "{{label}}"] }
+                    ]
                 }
             ]
         },
@@ -54,7 +74,11 @@
                     "query": "count(container_last_seen{id=~\"/user.slice/.*/podman.slice/[^/]+.service$\"})",
                     "decimals": 0,
                     "reduceFunc": "lastNotNull",
-                    "color": "primary"
+                    "color": "primary",
+                    "actions": [
+                        { "label": "List podman quadlet units", "icon": "list", "terminal": true,
+                          "command": ["sh", "-c", "systemctl --user list-units --type=service --state=running '*.service' ; echo ; read -p '[enter to close] '"] }
+                    ]
                 },
                 {
                     "type": "stat",
@@ -62,7 +86,11 @@
                     "query": "sum(increase(container_oom_events_total[1h])) or vector(0)",
                     "decimals": 0,
                     "reduceFunc": "max",
-                    "color": "error"
+                    "color": "error",
+                    "actions": [
+                        { "label": "Recent OOM-kills (journal)", "icon": "warning", "terminal": true,
+                          "command": ["sh", "-c", "journalctl --since '1 hour ago' -g 'oom-kill|Out of memory' --no-pager ; echo ; read -p '[enter to close] '"] }
+                    ]
                 },
                 {
                     "type": "list",
@@ -116,7 +144,11 @@
                     "query": "count(up == 1)",
                     "decimals": 0,
                     "reduceFunc": "lastNotNull",
-                    "color": "primary"
+                    "color": "primary",
+                    "actions": [
+                        { "label": "Open VMUI targets", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.expr=up"] }
+                    ]
                 },
                 {
                     "type": "stat",
@@ -124,7 +156,11 @@
                     "query": "sum(vm_cache_entries{type=\"storage/hour_metric_ids\"})",
                     "decimals": 0,
                     "reduceFunc": "lastNotNull",
-                    "color": "tertiary"
+                    "color": "tertiary",
+                    "actions": [
+                        { "label": "VMUI cardinality", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/cardinality"] }
+                    ]
                 },
                 {
                     "type": "stat",
@@ -133,7 +169,11 @@
                     "unit": " s/s",
                     "decimals": 0,
                     "reduceFunc": "lastNotNull",
-                    "color": "secondary"
+                    "color": "secondary",
+                    "actions": [
+                        { "label": "VMUI ingestion rate", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1h&g0.expr=sum(rate(vm_rows_inserted_total%5B1m%5D))"] }
+                    ]
                 },
                 {
                     "type": "list",
@@ -144,7 +184,13 @@
                     "limit": 5,
                     "unit": " ms",
                     "decimals": 0,
-                    "color": "warning"
+                    "color": "warning",
+                    "actions": [
+                        { "label": "VMUI targets", "icon": "open_in_new",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.expr=up%7Bjob%3D%22{{label}}%22%7D"] },
+                        { "label": "Job up history", "icon": "timeline",
+                          "command": ["xdg-open", "http://vmetrics.localhost:1024/vmui/?#/?g0.range_input=1h&g0.expr=scrape_duration_seconds%7Bjob%3D%22{{label}}%22%7D"] }
+                    ]
                 }
             ]
         }

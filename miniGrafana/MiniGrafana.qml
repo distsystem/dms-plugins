@@ -300,11 +300,16 @@ PluginComponent {
                 elide: Text.ElideRight
             }
 
-            // Stat: big number + sparkline
+            // Stat: big number + sparkline. When the panel declares an
+            // `actions:[...]` array, clicking anywhere on the stat fires the
+            // first action — stats are single-valued so a one-shot drilldown
+            // is the natural interaction.
             Item {
                 visible: card.panel.type !== "list"
                 width: parent.width
                 height: parent.height - parent.spacing - (parent.children[0].height || 0) - Theme.spacingXS
+
+                readonly property bool hasAction: (card.panel.actions || []).length > 0
 
                 StyledText {
                     text: card.lastError ? "err" : root.formatValue(card.panel, card.currentValue)
@@ -322,6 +327,14 @@ PluginComponent {
                     height: 28
                     values: card.seriesValues
                     color: root.colorOf(card.panel)
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: parent.hasAction
+                    hoverEnabled: enabled
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.runAction((card.panel.actions || [])[0], null)
                 }
             }
 
