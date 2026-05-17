@@ -1,6 +1,21 @@
 {
     "window": 300,
     "step": "30s",
+    "bar": [
+        {
+            "query": "sum(rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 100 / scalar(count(node_cpu_seconds_total{mode=\"idle\"}))",
+            "unit": "%",
+            "decimals": 0,
+            "icon": "monitor_heart",
+            "reduceFunc": "lastNotNull"
+        },
+        {
+            "query": "count(container_last_seen{id=~\"/user.slice/.*/podman.slice/[^/]+.service$\"})",
+            "decimals": 0,
+            "icon": "inventory_2",
+            "reduceFunc": "lastNotNull"
+        }
+    ],
     "sections": [
         {
             "name": "Processes",

@@ -137,13 +137,79 @@ PluginComponent {
     }
 
     // ── bar pill ─────────────────────────────────────────────────
+    //
+    // `dashboard.bar` is an optional array of stat-shaped specs that get
+    // rendered inline on the dankbar. Each spec follows the same `query` /
+    // `format` / `unit` / `decimals` / `reduceFunc` / `icon` keys as a
+    // section's stat panel, so the schema is familiar.
+    //
+    // Empty / missing `bar` falls back to a single monitoring icon (legacy
+    // behaviour) so panels.json files that don't opt in keep working.
+    component BarMetric: Item {
+        id: barMetric
+        property var spec: ({})
+        property string _subToken: ""
+        property real currentValue: NaN
+
+        implicitWidth: pillRow.implicitWidth
+        implicitHeight: pillRow.implicitHeight
+
+        Row {
+            id: pillRow
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+            DankIcon {
+                visible: !!barMetric.spec.icon
+                name: barMetric.spec.icon || "monitoring"
+                size: Theme.barIconSize(root.barThickness, -4)
+                color: Theme.widgetIconColor || Theme.surfaceText
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            StyledText {
+                text: isFinite(barMetric.currentValue)
+                    ? root.formatValue(barMetric.spec, barMetric.currentValue)
+                    : "—"
+                font.pixelSize: Theme.barTextSize(root.barThickness)
+                color: Theme.widgetTextColor || Theme.surfaceText
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+
+        Component.onCompleted: _resubscribe()
+        Component.onDestruction: {
+            if (_subToken) root.metricsClient.unsubscribe(_subToken);
+        }
+        onSpecChanged: _resubscribe()
+
+        function _resubscribe() {
+            if (_subToken) { root.metricsClient.unsubscribe(_subToken); _subToken = ""; }
+            if (!spec || !spec.query) return;
+            const win = spec.window || root.dashboard.window || 300;
+            const step = spec.step || root.dashboard.step || "30s";
+            _subToken = root.metricsClient.subscribe(
+                { query: spec.query, window: win, step: step },
+                function(payload) {
+                    if (payload.error) { barMetric.currentValue = NaN; return; }
+                    const s = payload.series || [];
+                    if (s.length === 0) { barMetric.currentValue = NaN; return; }
+                    barMetric.currentValue = root.reduceSeries(s[0].values || [], spec.reduceFunc);
+                }
+            );
+        }
+    }
+
     horizontalBarPill: Row {
-        spacing: Theme.spacingXS
+        spacing: Theme.spacingS
         DankIcon {
+            visible: (root.dashboard.bar || []).length === 0
             anchors.verticalCenter: parent.verticalCenter
             name: "monitoring"
             size: Theme.barIconSize(root.barThickness, -4)
             color: Theme.widgetIconColor || Theme.surfaceText
+        }
+        Repeater {
+            model: root.dashboard.bar || []
+            delegate: BarMetric { spec: modelData }
         }
     }
     verticalBarPill: Column {
