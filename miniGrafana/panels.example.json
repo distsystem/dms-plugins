@@ -3,16 +3,17 @@
     "step": "30s",
     "bar": [
         {
-            "query": "sum(rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 100 / scalar(count(node_cpu_seconds_total{mode=\"idle\"}))",
+            "query": "100 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[1m])) * 100",
             "unit": "%",
             "decimals": 0,
-            "icon": "monitor_heart",
+            "icon": "memory",
             "reduceFunc": "lastNotNull"
         },
         {
-            "query": "count(container_last_seen{id=~\"/user.slice/.*/podman.slice/[^/]+.service$\"})",
+            "query": "(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100",
+            "unit": "%",
             "decimals": 0,
-            "icon": "inventory_2",
+            "icon": "developer_board",
             "reduceFunc": "lastNotNull"
         }
     ],
