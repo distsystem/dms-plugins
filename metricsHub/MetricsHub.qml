@@ -41,8 +41,9 @@
 import QtQuick
 import qs.Services
 
-QtObject {
+Item {
     id: root
+    visible: false
 
     property var pluginService: null
     property string pluginId: "metricsHub"
