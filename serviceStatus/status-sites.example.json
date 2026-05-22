@@ -1,0 +1,30 @@
+{
+    "pollIntervalSec": 60,
+    "sources": [
+        {
+            "id": "claude",
+            "label": "Claude",
+            "baseUrl": "https://status.claude.com",
+            "componentFilter": [
+                "Claude API (api.anthropic.com)",
+                "Claude Code",
+                "claude.ai"
+            ]
+        },
+        {
+            "id": "github",
+            "label": "GitHub",
+            "baseUrl": "https://www.githubstatus.com",
+            "componentFilter": [
+                "Git Operations",
+                "API Requests",
+                "Actions"
+            ]
+        },
+        {
+            "id": "openai",
+            "label": "OpenAI",
+            "baseUrl": "https://status.openai.com"
+        }
+    ]
+}

@@ -12,6 +12,10 @@ Multi-runtime container manager — monitor and control Docker **and** Podman co
 
 Lightweight Grafana-style dashboard widget. Panels declared in `panels.json` (stat / list types, supports reduce funcs, byte humanisation, hot-reload on save) and rendered into a 2-column popout grid grouped by section. Consumes `metricsHub` so concurrent panels with identical queries share one fetcher.
 
+### [serviceStatus](./serviceStatus)
+
+Unified SaaS status widget for Statuspage-style pages such as Claude, GitHub, and OpenAI. Polls each source's `api/v2/summary.json`, aggregates the worst severity into one DankBar pill, and expands into affected components plus active incidents.
+
 ### [metricsHub](./metricsHub)
 
 VictoriaMetrics query bus for DMS plugins. Other plugins post `request:<id>` / `subscribe:<id>` via `PluginService.setGlobalVar` and receive `response:<id>` / `data:<id>` back. Deduplicates concurrent queries so N subscribers to the same series share one HTTP poll loop.
@@ -32,6 +36,7 @@ Each plugin subdirectory is a self-contained DMS plugin. Drop a symlink into you
 
 ```sh
 ln -s "$(pwd)/containerManager"  ~/.config/DankMaterialShell/plugins/containerManager
+ln -s "$(pwd)/serviceStatus"     ~/.config/DankMaterialShell/plugins/serviceStatus
 ln -s "$(pwd)/metricsHub"        ~/.config/DankMaterialShell/plugins/metricsHub
 ```
 

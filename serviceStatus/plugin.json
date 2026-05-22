@@ -1,0 +1,18 @@
+{
+    "id": "serviceStatus",
+    "name": "Service Status",
+    "description": "Unified DankBar status widget for Statuspage-style SaaS status pages.",
+    "version": "0.1.0",
+    "author": "rok",
+    "type": "widget",
+    "capabilities": ["dankbar-widget"],
+    "component": "./ServiceStatus.qml",
+    "icon": "cloud_done",
+    "settings": "./ServiceStatusSettings.qml",
+    "requires_dms": ">=0.3.0",
+    "permissions": [
+        "network",
+        "settings_read",
+        "settings_write"
+    ]
+}
