@@ -1,0 +1,13 @@
+{
+    "id": "powerControl",
+    "name": "Power Control",
+    "description": "Live charge/discharge wattage in the DankBar; popout exposes AMD APU TDP control (STAPM / Slow PPT / Fast PPT) via dot-power-ctl when the backend is present.",
+    "version": "0.1.0",
+    "author": "rok",
+    "type": "widget",
+    "capabilities": ["dankbar-widget"],
+    "component": "./PowerControl.qml",
+    "icon": "bolt",
+    "requires_dms": ">=0.3.0",
+    "permissions": []
+}

@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""dot-power-ctl: power readout + TDP control for AMD Ryzen mobile APUs.
+
+Stable CLI contract consumed by the powerControl DMS plugin (and any other
+client). Subcommands:
+
+  supports         exit 0 iff AMD CPU + acpi_call kernel module both present
+  status           print JSON: pkg_w, batt_w, tctl_c, battery, tdp, limits
+  set S SLOW FAST  persist TDP to state.json + nudge daemon to re-apply
+  reset            clear persisted TDP (daemon re-applies smax, i.e. no cap)
+  daemon           long-running loop: ALIB-write current state, retry on wake
+  monitor          legacy human-readable power monitor (mirrors old set_tdp.py)
+
+ALIB ACPI method (`\\_SB.ALIB cmd=0x0c`) is AMD APU vendor-specific; cmd_ids
+0x05/0x06/0x07 map to STAPM / Fast PPT / Slow PPT. Constants and the bytecode
+shape were extracted from hhd-dev/hhd adjustor (core/alib.py + const.py).
+"""
+
+import argparse
+import errno
+import json
+import pathlib
+import signal
+import subprocess
+import sys
+import time
+from typing import NamedTuple
+
+# --- ALIB constants (AMD APU SMU, hhd const.py) ----------------------------
+
+class AlibParam(NamedTuple):
+    cmd_id: int
+    cpu_min: int
+    cpu_max: int
+    scale: int = 1
+
+
+class DeviceLimit(NamedTuple):
+    smin: int
+    smax: int
+
+
+ALIB_PARAMS: dict[str, AlibParam] = {
+    "stapm": AlibParam(0x05, 0, 120, 1000),
+    "slow":  AlibParam(0x07, 0, 120, 1000),
+    "fast":  AlibParam(0x06, 0, 120, 1000),
+}
+
+DEV_LIMITS: dict[str, DeviceLimit] = {
+    "stapm": DeviceLimit(4, 120),
+    "slow":  DeviceLimit(4, 120),
+    "fast":  DeviceLimit(4, 120),
+}
+
+# --- Paths ------------------------------------------------------------------
+
+STATE_PATH = pathlib.Path("/var/lib/dot-amd-tdp/state.json")
+ACPI_CALL = "/proc/acpi/call"
+RAPL_ENERGY_PATH = "/sys/class/powercap/intel-rapl:0/energy_uj"  # rapl_msr exposes AMD here too
+WAKEUP_COUNT_PATH = "/sys/power/wakeup_count"
+LOOP_INTERVAL = 3
+WAKE_DELAY = 4
+
+# --- sysfs readers ----------------------------------------------------------
+
+def _read_int(path: str | pathlib.Path) -> int | None:
+    try:
+        return int(pathlib.Path(path).read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _find_battery() -> pathlib.Path | None:
+    psu = pathlib.Path("/sys/class/power_supply")
+    if not psu.is_dir():
+        return None
+    for entry in sorted(psu.iterdir()):
+        type_path = entry / "type"
+        if type_path.is_file() and type_path.read_text().strip() == "Battery":
+            return entry
+    return None
+
+
+def _find_k10temp() -> pathlib.Path | None:
+    for hwmon in pathlib.Path("/sys/class/hwmon").iterdir():
+        name = hwmon / "name"
+        if name.is_file() and name.read_text().strip() == "k10temp":
+            return hwmon / "temp1_input"
+    return None
+
+
+# --- ALIB call --------------------------------------------------------------
+
+def _clamp(name: str, value: int) -> int:
+    lim = DEV_LIMITS[name]
+    if value < lim.smin or value > lim.smax:
+        raise ValueError(f"{name}={value}W outside [{lim.smin}, {lim.smax}]")
+    return value
+
+
+def _alib_write(params: dict[str, int]) -> None:
+    data = bytearray()
+    for name, val in params.items():
+        p = ALIB_PARAMS[name]
+        data.append(p.cmd_id)
+        data.extend((p.scale * val).to_bytes(4, "little", signed=False))
+    length = (2 + len(data)).to_bytes(2, "little", signed=False)
+    cmd = r"\_SB.ALIB 0x0c b" + (length + data).hex()
+
+    with open(ACPI_CALL, "wb") as f:
+        f.write(cmd.encode())
+    with open(ACPI_CALL, "rb") as f:
+        result = f.read().decode().strip()
+    # acpi_call returns the ASL Integer result; "0x0" == STATUS_SUCCESS
+    if "0x0" not in result:
+        raise RuntimeError(f"ALIB returned {result!r}")
+
+
+# --- State persistence ------------------------------------------------------
+
+def _load_state() -> dict[str, int] | None:
+    try:
+        raw = STATE_PATH.read_text()
+    except FileNotFoundError:
+        return None
+    data = json.loads(raw)
+    return {k: int(data[k]) for k in ("stapm", "slow", "fast") if k in data} or None
+
+
+def _save_state(params: dict[str, int]) -> None:
+    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    STATE_PATH.write_text(json.dumps(params) + "\n")
+
+
+# --- Subcommands ------------------------------------------------------------
+
+def cmd_supports(_args) -> int:
+    cpuinfo = pathlib.Path("/proc/cpuinfo")
+    if not cpuinfo.is_file() or "AuthenticAMD" not in cpuinfo.read_text():
+        return 1
+    if not pathlib.Path(ACPI_CALL).exists():
+        return 1
+    return 0
+
+
+def _read_status() -> dict:
+    pkg_w = None
+    e1 = _read_int(RAPL_ENERGY_PATH)
+    if e1 is not None:
+        time.sleep(0.2)
+        e2 = _read_int(RAPL_ENERGY_PATH)
+        if e2 is not None and e2 >= e1:
+            pkg_w = round((e2 - e1) / (0.2 * 1e6), 2)
+
+    bat = _find_battery()
+    batt_w = None
+    battery: dict | None = None
+    if bat is not None:
+        power_now = _read_int(bat / "power_now")
+        status = (bat / "status").read_text().strip() if (bat / "status").is_file() else None
+        capacity = _read_int(bat / "capacity")
+        # power_now in µW; sign convention: discharging => negative
+        if power_now is not None:
+            magnitude = power_now / 1e6
+            batt_w = -magnitude if status == "Discharging" else magnitude
+            batt_w = round(batt_w, 2)
+        battery = {"name": bat.name, "status": status, "capacity": capacity}
+
+    temp_path = _find_k10temp()
+    tctl_c = None
+    if temp_path is not None:
+        raw = _read_int(temp_path)
+        if raw is not None:
+            tctl_c = round(raw / 1000, 1)
+
+    tdp = _load_state()
+    limits = {name: {"min": lim.smin, "max": lim.smax} for name, lim in DEV_LIMITS.items()}
+
+    return {
+        "pkg_w": pkg_w,
+        "batt_w": batt_w,
+        "tctl_c": tctl_c,
+        "battery": battery,
+        "tdp": tdp,
+        "limits": limits,
+    }
+
+
+def cmd_status(_args) -> int:
+    print(json.dumps(_read_status(), indent=2))
+    return 0
+
+
+def _notify_daemon() -> None:
+    # tell the systemd daemon (if any) to re-read state.json + re-apply
+    subprocess.run(
+        ["systemctl", "kill", "-s", "SIGHUP", "dot-tdp.service"],
+        capture_output=True, check=False,
+    )
+
+
+def cmd_set(args) -> int:
+    params = {
+        "stapm": _clamp("stapm", args.stapm),
+        "slow":  _clamp("slow",  args.slow),
+        "fast":  _clamp("fast",  args.fast),
+    }
+    _save_state(params)
+    _notify_daemon()
+    # also write directly so 'set' is instant even if the daemon is down
+    subprocess.run(["modprobe", "acpi_call"], capture_output=True, check=False)
+    try:
+        _alib_write(params)
+    except (PermissionError, FileNotFoundError) as exc:
+        # not root or no acpi_call — state was saved; daemon will pick it up
+        print(f"WARN: direct ALIB write skipped ({exc})", file=sys.stderr)
+    print(json.dumps({"applied": params}))
+    return 0
+
+
+def cmd_reset(_args) -> int:
+    try:
+        STATE_PATH.unlink()
+    except FileNotFoundError:
+        pass
+    _notify_daemon()
+    # restore smax so cap is gone immediately
+    smax = {name: lim.smax for name, lim in DEV_LIMITS.items()}
+    subprocess.run(["modprobe", "acpi_call"], capture_output=True, check=False)
+    try:
+        _alib_write(smax)
+    except (PermissionError, FileNotFoundError):
+        pass
+    print(json.dumps({"reset": True}))
+    return 0
+
+
+def _read_wakeup() -> int:
+    val = _read_int(WAKEUP_COUNT_PATH)
+    return val if val is not None else -1
+
+
+def cmd_daemon(_args) -> int:
+    """Long-running: re-apply state.json on boot, after wake, and on SIGHUP."""
+    subprocess.run(["modprobe", "acpi_call"], capture_output=True, check=False)
+    # RAPL energy_uj is 0400 root:root by default (Spectre mitigation). Open
+    # read for everyone so the status path and DMS plugin can poll pkg(W)
+    # without sudo. Personal-machine scope; sysfs chmod resets across reboot
+    # so the daemon re-asserts it on every start.
+    try:
+        pathlib.Path(RAPL_ENERGY_PATH).chmod(0o444)
+    except OSError:
+        pass
+    reload_flag = {"v": True}
+
+    def on_sighup(*_):
+        reload_flag["v"] = True
+
+    signal.signal(signal.SIGHUP, on_sighup)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+    wakeup = _read_wakeup()
+    last_applied: dict[str, int] | None = None
+
+    while True:
+        new_wakeup = _read_wakeup()
+        if new_wakeup != wakeup:
+            print(f"wake: {wakeup} -> {new_wakeup}, settling {WAKE_DELAY}s", flush=True)
+            time.sleep(WAKE_DELAY)
+            wakeup = new_wakeup
+            reload_flag["v"] = True
+
+        state = _load_state()
+        target = state if state is not None else {name: lim.smax for name, lim in DEV_LIMITS.items()}
+
+        if reload_flag["v"] or target != last_applied:
+            try:
+                _alib_write(target)
+                last_applied = target
+                tag = "applied" if state is not None else "cleared"
+                print(f"{tag}: {target}", flush=True)
+            except Exception as exc:
+                print(f"WARN: ALIB write failed: {exc}", flush=True)
+            reload_flag["v"] = False
+
+        time.sleep(LOOP_INTERVAL)
+
+
+def cmd_monitor(_args) -> int:
+    """Human-readable power monitor (1Hz). Replaces set_tdp.py --monitor."""
+    signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    print(f"{'time':>8}  {'pkg(W)':>7}  {'batt(W)':>8}  {'Tctl':>5}  {'cap':>4}  {'status':>11}")
+    print("-" * 56)
+
+    prev_energy = _read_int(RAPL_ENERGY_PATH)
+    prev_time = time.monotonic()
+    time.sleep(1)
+
+    while True:
+        now = time.monotonic()
+        energy = _read_int(RAPL_ENERGY_PATH)
+        dt = now - prev_time
+        pkg = f"{(energy - prev_energy) / (dt * 1e6):.1f}" if energy and prev_energy and dt > 0 else "N/A"
+        prev_energy, prev_time = energy, now
+
+        bat = _find_battery()
+        batt_s = "N/A"
+        cap_s = "N/A"
+        status_s = "N/A"
+        if bat is not None:
+            power_now = _read_int(bat / "power_now")
+            if power_now is not None:
+                batt_s = f"{power_now / 1e6:.1f}"
+            cap = _read_int(bat / "capacity")
+            if cap is not None:
+                cap_s = f"{cap}%"
+            if (bat / "status").is_file():
+                status_s = (bat / "status").read_text().strip()
+
+        tpath = _find_k10temp()
+        traw = _read_int(tpath) if tpath else None
+        tctl_s = f"{traw / 1000:.0f}" if traw is not None else "N/A"
+
+        ts = time.strftime("%H:%M:%S")
+        print(f"{ts:>8}  {pkg:>7}  {batt_s:>8}  {tctl_s:>5}  {cap_s:>4}  {status_s:>11}", flush=True)
+        time.sleep(1)
+
+
+# --- argparse ---------------------------------------------------------------
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="dot-power-ctl")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("supports", help="exit 0 if AMD + acpi_call ready")
+    sub.add_parser("status",   help="print power/temperature/TDP JSON")
+    sub.add_parser("reset",    help="clear persisted TDP, restore smax")
+    sub.add_parser("daemon",   help="systemd-managed re-apply loop")
+    sub.add_parser("monitor",  help="1Hz human-readable power readout")
+
+    p_set = sub.add_parser("set", help="persist + apply TDP triple")
+    p_set.add_argument("stapm", type=int)
+    p_set.add_argument("slow",  type=int)
+    p_set.add_argument("fast",  type=int)
+
+    args = parser.parse_args()
+    return {
+        "supports": cmd_supports,
+        "status":   cmd_status,
+        "set":      cmd_set,
+        "reset":    cmd_reset,
+        "daemon":   cmd_daemon,
+        "monitor":  cmd_monitor,
+    }[args.cmd](args)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except BrokenPipeError:
+        raise SystemExit(0)

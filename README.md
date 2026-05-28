@@ -16,6 +16,10 @@ Lightweight Grafana-style dashboard widget. Panels declared in `panels.json` (st
 
 Unified SaaS status widget for Statuspage-style pages such as Claude, GitHub, and OpenAI. Polls each source's `api/v2/summary.json`, aggregates the worst severity into one DankBar pill, and expands into affected components plus active incidents.
 
+### [powerControl](./powerControl)
+
+DankBar pill showing live charge / discharge wattage; popout exposes AMD APU TDP control (STAPM / Slow PPT / Fast PPT) on hosts where `dot-power-ctl` reports support. The AMD ALIB reference backend ships under [powerControl/backend/](./powerControl/backend/) and lays itself down via `python3 powerControl/backend/install.py`. The plugin only speaks one CLI contract, so other power backends (Intel RAPL, ryzenadj, …) drop in without QML changes.
+
 ### [metricsHub](./metricsHub)
 
 VictoriaMetrics query bus for DMS plugins. Other plugins post `request:<id>` / `subscribe:<id>` via `PluginService.setGlobalVar` and receive `response:<id>` / `data:<id>` back. Deduplicates concurrent queries so N subscribers to the same series share one HTTP poll loop.

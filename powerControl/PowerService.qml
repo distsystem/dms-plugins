@@ -1,0 +1,132 @@
+pragma Singleton
+pragma ComponentBehavior: Bound
+/*
+ * PowerService — observation + control wrapper around `dot-power-ctl`.
+ *
+ * The plugin talks to a single CLI contract: `dot-power-ctl status` returns a
+ * JSON snapshot, `set/reset` mutate TDP, and `supports` is a one-shot
+ * capability probe. All shell-outs go through DMS's debounced `Proc.runCommand`
+ * so a frenzy of slider drags or popout refreshes coalesces to one fork.
+ *
+ * `set` and `reset` are routed through `sudo -n` — the amd-tdp module installs
+ * a NOPASSWD rule scoped to those two argv forms, so no prompt is needed.
+ */
+import QtQuick
+import Quickshell
+import qs.Common
+
+Item {
+    id: root
+
+    // --- Capability ---------------------------------------------------------
+    property bool supports: false
+    property bool supportsProbed: false
+
+    // --- Live snapshot (populated by refresh()) -----------------------------
+    property real battW: 0          // ±W; <0 = discharging
+    property real pkgW: 0           // package power; 0 when RAPL is locked
+    property real tctlC: 0          // CPU die (Tctl)
+    property int  batCapacity: 0    // 0..100
+    property string batStatus: ""   // "Charging" | "Discharging" | "Not charging" | ...
+    property string batName: ""     // BAT0 / BAT1
+    property var currentTdp: null   // {stapm, slow, fast} or null when uncapped
+    property var limits: ({         // device clamp from the CLI
+        stapm: {min: 4, max: 120},
+        slow:  {min: 4, max: 120},
+        fast:  {min: 4, max: 120},
+    })
+
+    // --- Polling cadence ----------------------------------------------------
+    // 2s keeps the bar pill responsive without forking Python ten times a sec.
+    // Popout-open consumers can bump this transiently if they want sub-second
+    // updates while visible.
+    property int pollIntervalMs: 2000
+
+    Timer {
+        interval: root.pollIntervalMs
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.refresh()
+    }
+
+    Component.onCompleted: root.probeSupports()
+
+    // --- Public API ---------------------------------------------------------
+
+    function probeSupports() {
+        Proc.runCommand("powerControl.supports",
+            ["dot-power-ctl", "supports"],
+            (_stdout, ec) => {
+                root.supports = (ec === 0);
+                root.supportsProbed = true;
+            });
+    }
+
+    function refresh() {
+        Proc.runCommand("powerControl.status",
+            ["dot-power-ctl", "status"],
+            (stdout, ec) => {
+                if (ec !== 0 || !stdout) return;
+                let data;
+                try { data = JSON.parse(stdout); }
+                catch (e) { console.warn("powerControl: status parse:", e.message); return; }
+                root.battW = (typeof data.batt_w === "number") ? data.batt_w : 0;
+                root.pkgW  = (typeof data.pkg_w  === "number") ? data.pkg_w  : 0;
+                root.tctlC = (typeof data.tctl_c === "number") ? data.tctl_c : 0;
+                if (data.battery) {
+                    root.batCapacity = data.battery.capacity || 0;
+                    root.batStatus   = data.battery.status   || "";
+                    root.batName     = data.battery.name     || "";
+                }
+                root.currentTdp = data.tdp || null;
+                if (data.limits) root.limits = data.limits;
+            });
+    }
+
+    function setTdp(stapm, slow, fast, done) {
+        const argv = ["sudo", "-n", "dot-power-ctl", "set",
+                      String(stapm), String(slow), String(fast)];
+        Proc.runCommand("powerControl.set", argv, (stdout, ec) => {
+            if (ec === 0) root.refresh();
+            if (typeof done === "function") done(ec === 0, stdout);
+        });
+    }
+
+    function resetTdp(done) {
+        const argv = ["sudo", "-n", "dot-power-ctl", "reset"];
+        Proc.runCommand("powerControl.reset", argv, (stdout, ec) => {
+            if (ec === 0) root.refresh();
+            if (typeof done === "function") done(ec === 0, stdout);
+        });
+    }
+
+    // --- Formatting helpers (used by widget + popout) -----------------------
+
+    function formatWatts(w) {
+        if (!isFinite(w)) return "—";
+        const abs = Math.abs(w);
+        const sign = w > 0 ? "+" : (w < 0 ? "−" : "");
+        return sign + abs.toFixed(1) + " W";
+    }
+
+    function chargeIcon() {
+        if (battW > 0.5)  return "battery_charging_full";
+        if (battW < -0.5) {
+            if (batCapacity > 80) return "battery_full";
+            if (batCapacity > 50) return "battery_5_bar";
+            if (batCapacity > 30) return "battery_3_bar";
+            if (batCapacity > 15) return "battery_2_bar";
+            return "battery_alert";
+        }
+        return "battery_std";
+    }
+
+    function chargeColor(theme) {
+        // theme is a Theme handle passed from the QML caller (so we don't
+        // hard-import Theme here and tangle the singleton with widget theming).
+        if (battW > 0.5)  return theme.primary;
+        if (battW < -0.5) return (batCapacity <= 15) ? theme.error : theme.surfaceText;
+        return theme.surfaceVariantText;
+    }
+}
