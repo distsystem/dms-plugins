@@ -12,7 +12,6 @@
  * state and IPC go through the sibling `PowerService` singleton.
  */
 import QtQuick
-import QtQuick.Layouts
 import Quickshell
 import qs.Common
 import qs.Widgets
@@ -93,17 +92,55 @@ PluginComponent {
             property int slowDraft:  PowerService.currentTdp ? PowerService.currentTdp.slow  : 30
             property int fastDraft:  PowerService.currentTdp ? PowerService.currentTdp.fast  : 35
 
+            // True when the sliders show a value the backend hasn't acked yet.
+            // Uncapped (currentTdp === null) → any draft is a pending cap.
+            readonly property bool hasDraftChanges:
+                !PowerService.currentTdp
+                || stapmDraft !== PowerService.currentTdp.stapm
+                || slowDraft  !== PowerService.currentTdp.slow
+                || fastDraft  !== PowerService.currentTdp.fast
+
+            // Briefly latches true right after a successful set so the popout
+            // shows a "✓ applied" tick without depending on the 2s status poll.
+            property bool justApplied: false
+            Timer {
+                id: ackTimer
+                interval: 1600
+                onTriggered: popout.justApplied = false
+            }
+
             // When the backend pushes a new TDP (post-Apply / external reset),
             // sync the drafts so the sliders track reality on next open.
+            // Skip the sync while the user is mid-drag of any slider, otherwise
+            // a stale poll would yank the thumb back to the applied value.
             Connections {
                 target: PowerService
                 function onCurrentTdpChanged() {
-                    if (PowerService.currentTdp) {
-                        popout.stapmDraft = PowerService.currentTdp.stapm;
-                        popout.slowDraft  = PowerService.currentTdp.slow;
-                        popout.fastDraft  = PowerService.currentTdp.fast;
-                    }
+                    if (!PowerService.currentTdp) return;
+                    if (stapmSlider.isDragging || slowSlider.isDragging || fastSlider.isDragging)
+                        return;
+                    popout.stapmDraft = PowerService.currentTdp.stapm;
+                    popout.slowDraft  = PowerService.currentTdp.slow;
+                    popout.fastDraft  = PowerService.currentTdp.fast;
                 }
+            }
+
+            function _ack(ok) {
+                if (!ok) return;
+                popout.justApplied = true;
+                ackTimer.restart();
+            }
+            function applyDrafts() {
+                PowerService.setTdp(popout.stapmDraft, popout.slowDraft, popout.fastDraft, _ack);
+            }
+            function applyPreset(p) {
+                popout.stapmDraft = p.stapm;
+                popout.slowDraft  = p.slow;
+                popout.fastDraft  = p.fast;
+                PowerService.setTdp(p.stapm, p.slow, p.fast, _ack);
+            }
+            function resetCap() {
+                PowerService.resetTdp(_ack);
             }
 
             Column {
@@ -202,28 +239,51 @@ PluginComponent {
                     spacing: Theme.spacingS
                     visible: PowerService.supports
 
-                    Row {
+                    // Header row: left = "TDP cap" + small live-state hint
+                    // (✓ applied / • unsaved / blank); right-aligned = the
+                    // currently-applied triple. Right side is positioned by
+                    // anchoring to the row's right edge so it tracks the
+                    // popout width without manual width math.
+                    Item {
                         width: parent.width
-                        StyledText {
-                            text: "TDP cap"
-                            font.pixelSize: Theme.fontSizeMedium
-                            font.weight: Font.Medium
-                            color: Theme.surfaceText
+                        height: tdpHeaderRow.height
+
+                        Row {
+                            id: tdpHeaderRow
+                            anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
+                            spacing: Theme.spacingS
+
+                            StyledText {
+                                text: "TDP cap"
+                                font.pixelSize: Theme.fontSizeMedium
+                                font.weight: Font.Medium
+                                color: Theme.surfaceText
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            StyledText {
+                                text: popout.justApplied ? "✓ applied"
+                                    : popout.hasDraftChanges ? "• unsaved changes"
+                                    : ""
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: popout.justApplied ? (Theme.success || Theme.primary)
+                                    : Theme.surfaceVariantText
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: text !== ""
+                            }
                         }
-                        Item { width: parent.width - tdpLabel.width - tdpState.width - Theme.spacingS; height: 1 }
+
                         StyledText {
-                            id: tdpState
                             text: PowerService.currentTdp
-                                ? (PowerService.currentTdp.stapm + "/"
+                                ? ("applied " + PowerService.currentTdp.stapm + "/"
                                    + PowerService.currentTdp.slow + "/"
                                    + PowerService.currentTdp.fast + " W")
                                 : "uncapped"
                             font.pixelSize: Theme.fontSizeSmall
                             color: Theme.surfaceVariantText
+                            anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                         }
-                        StyledText { id: tdpLabel; visible: false; text: "TDP cap"; font.pixelSize: Theme.fontSizeMedium }
                     }
 
                     // Preset row
@@ -256,12 +316,7 @@ PluginComponent {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        popout.stapmDraft = modelData.stapm;
-                                        popout.slowDraft  = modelData.slow;
-                                        popout.fastDraft  = modelData.fast;
-                                        PowerService.setTdp(modelData.stapm, modelData.slow, modelData.fast);
-                                    }
+                                    onClicked: popout.applyPreset(modelData)
                                 }
                             }
                         }
@@ -288,13 +343,14 @@ PluginComponent {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: PowerService.resetTdp()
+                                onClicked: popout.resetCap()
                             }
                         }
                     }
 
                     // Sliders — drafts only; Apply commits.
                     DankSlider {
+                        id: stapmSlider
                         width: parent.width
                         leftIcon: "battery_saver"
                         rightIcon: "speed"
@@ -311,6 +367,7 @@ PluginComponent {
                     }
 
                     DankSlider {
+                        id: slowSlider
                         width: parent.width
                         leftIcon: "battery_saver"
                         rightIcon: "speed"
@@ -327,6 +384,7 @@ PluginComponent {
                     }
 
                     DankSlider {
+                        id: fastSlider
                         width: parent.width
                         leftIcon: "battery_saver"
                         rightIcon: "speed"
@@ -342,29 +400,45 @@ PluginComponent {
                         color: Theme.surfaceVariantText
                     }
 
+                    // Apply button: bright + actionable only when drafts diverge
+                    // from the applied state; muted-with-tick after a successful
+                    // commit; muted-no-tick when in sync (clicks ignored).
                     Rectangle {
                         width: parent.width
                         height: 36
                         radius: Theme.cornerRadius / 2
-                        color: applyMa.containsMouse
-                            ? Theme.primary
-                            : Theme.withAlpha(Theme.primary, 0.75)
+
+                        readonly property bool active: popout.hasDraftChanges
+                        color: active
+                            ? (applyMa.containsMouse ? Theme.primary
+                                                     : Theme.withAlpha(Theme.primary, 0.85))
+                            : Theme.withAlpha(Theme.surfaceVariant, 0.55)
+                        border.width: active ? 0 : 1
+                        border.color: Theme.outline
 
                         StyledText {
                             anchors.centerIn: parent
-                            text: "Apply " + popout.stapmDraft + "/" + popout.slowDraft + "/" + popout.fastDraft + " W"
+                            text: popout.justApplied
+                                ? ("✓ applied " + popout.stapmDraft + "/"
+                                   + popout.slowDraft + "/" + popout.fastDraft + " W")
+                                : popout.hasDraftChanges
+                                    ? ("Apply " + popout.stapmDraft + "/"
+                                       + popout.slowDraft + "/" + popout.fastDraft + " W")
+                                    : "in sync"
                             font.pixelSize: Theme.fontSizeMedium
                             font.weight: Font.Medium
-                            color: Theme.onPrimary || "white"
+                            color: parent.active
+                                ? (Theme.onPrimary || "white")
+                                : Theme.surfaceVariantText
                         }
 
                         MouseArea {
                             id: applyMa
                             anchors.fill: parent
                             hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: PowerService.setTdp(
-                                popout.stapmDraft, popout.slowDraft, popout.fastDraft)
+                            enabled: popout.hasDraftChanges
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: popout.applyDrafts()
                         }
                     }
                 }
