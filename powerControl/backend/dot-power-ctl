@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""dot-power-ctl: power readout + TDP control for AMD Ryzen mobile APUs.
+"""dot-power-ctl: power readout + TDP / platform-profile control.
 
 Stable CLI contract consumed by the powerControl DMS plugin (and any other
 client). Subcommands:
 
   supports         exit 0 iff AMD CPU + acpi_call kernel module both present
-  status           print JSON: pkg_w, batt_w, tctl_c, battery, tdp, limits
+  status           print JSON: pkg_w, batt_w, tctl_c, battery, tdp, limits,
+                   platform_profile
   set S SLOW FAST  persist TDP to state.json + nudge daemon to re-apply
   reset            clear persisted TDP (daemon re-applies smax, i.e. no cap)
+  profile NAME     switch platform profile (quiet/balanced/performance);
+                   driven through power-profiles-daemon so polkit grants the
+                   change to the active session — no sudo prompt
   daemon           long-running loop: ALIB-write current state, retry on wake
   monitor          legacy human-readable power monitor (mirrors old set_tdp.py)
 
@@ -58,8 +62,21 @@ STATE_PATH = pathlib.Path("/var/lib/dot-amd-tdp/state.json")
 ACPI_CALL = "/proc/acpi/call"
 RAPL_ENERGY_PATH = "/sys/class/powercap/intel-rapl:0/energy_uj"  # rapl_msr exposes AMD here too
 WAKEUP_COUNT_PATH = "/sys/power/wakeup_count"
+PROFILE_PATH = pathlib.Path("/sys/firmware/acpi/platform_profile")
+PROFILE_CHOICES_PATH = pathlib.Path("/sys/firmware/acpi/platform_profile_choices")
 LOOP_INTERVAL = 3
 WAKE_DELAY = 4
+
+# platform_profile values are vendor-defined; power-profiles-daemon maps them
+# to its own three-name vocabulary. Driving ppd (instead of writing the sysfs
+# file directly) lets polkit grant the switch to the active session without a
+# password prompt, so the QML plugin never needs sudo for profile changes.
+PROFILE_TO_PPD = {
+    "quiet":       "power-saver",
+    "low-power":   "power-saver",
+    "balanced":    "balanced",
+    "performance": "performance",
+}
 
 # --- sysfs readers ----------------------------------------------------------
 
@@ -175,6 +192,7 @@ def _read_status() -> dict:
 
     tdp = _load_state()
     limits = {name: {"min": lim.smin, "max": lim.smax} for name, lim in DEV_LIMITS.items()}
+    profile = _read_profile()
 
     return {
         "pkg_w": pkg_w,
@@ -183,7 +201,27 @@ def _read_status() -> dict:
         "battery": battery,
         "tdp": tdp,
         "limits": limits,
+        "platform_profile": profile,
     }
+
+
+def _read_profile() -> dict | None:
+    """Read the kernel platform_profile (current + choices). World-readable
+    sysfs, so no privilege needed. Returns None on hosts without the file
+    (older kernels, non-ACPI hardware)."""
+    if not PROFILE_PATH.is_file():
+        return None
+    try:
+        current = PROFILE_PATH.read_text().strip()
+    except OSError:
+        return None
+    choices: list[str] = []
+    if PROFILE_CHOICES_PATH.is_file():
+        try:
+            choices = PROFILE_CHOICES_PATH.read_text().split()
+        except OSError:
+            pass
+    return {"current": current, "choices": choices}
 
 
 def cmd_status(_args) -> int:
@@ -232,6 +270,30 @@ def cmd_reset(_args) -> int:
     except (PermissionError, FileNotFoundError):
         pass
     print(json.dumps({"reset": True}))
+    return 0
+
+
+def cmd_profile(args) -> int:
+    """Switch platform profile via power-profiles-daemon. ppd's polkit policy
+    grants the call to the active session, so this runs without sudo from any
+    user-space client (the QML plugin included)."""
+    target = args.name
+    profile = _read_profile()
+    if profile and target not in profile["choices"]:
+        sys.exit(
+            f"profile {target!r} not in choices {profile['choices']!r}"
+        )
+    ppd_name = PROFILE_TO_PPD.get(target, target)
+    try:
+        subprocess.run(
+            ["powerprofilesctl", "set", ppd_name],
+            check=True, capture_output=True, text=True,
+        )
+    except FileNotFoundError:
+        sys.exit("powerprofilesctl missing — install power-profiles-daemon")
+    except subprocess.CalledProcessError as exc:
+        sys.exit(f"powerprofilesctl failed: {exc.stderr.strip() or exc.returncode}")
+    print(json.dumps({"profile": target}))
     return 0
 
 
@@ -338,6 +400,9 @@ def main() -> int:
     sub.add_parser("daemon",   help="systemd-managed re-apply loop")
     sub.add_parser("monitor",  help="1Hz human-readable power readout")
 
+    p_profile = sub.add_parser("profile", help="switch platform profile via ppd")
+    p_profile.add_argument("name", help="one of /sys/firmware/acpi/platform_profile_choices")
+
     p_set = sub.add_parser("set", help="persist + apply TDP triple")
     p_set.add_argument("stapm", type=int)
     p_set.add_argument("slow",  type=int)
@@ -349,6 +414,7 @@ def main() -> int:
         "status":   cmd_status,
         "set":      cmd_set,
         "reset":    cmd_reset,
+        "profile":  cmd_profile,
         "daemon":   cmd_daemon,
         "monitor":  cmd_monitor,
     }[args.cmd](args)

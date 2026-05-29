@@ -35,6 +35,8 @@ Item {
         slow:  {min: 4, max: 120},
         fast:  {min: 4, max: 120},
     })
+    property string profileCurrent: ""        // /sys/firmware/acpi/platform_profile
+    property var profileChoices: []           // platform_profile_choices (e.g. quiet/balanced/performance)
 
     // --- Polling cadence ----------------------------------------------------
     // 2s keeps the bar pill responsive without forking Python ten times a sec.
@@ -81,6 +83,22 @@ Item {
                 }
                 root.currentTdp = data.tdp || null;
                 if (data.limits) root.limits = data.limits;
+                if (data.platform_profile) {
+                    root.profileCurrent = data.platform_profile.current || "";
+                    root.profileChoices = data.platform_profile.choices || [];
+                } else {
+                    root.profileCurrent = "";
+                    root.profileChoices = [];
+                }
+            });
+    }
+
+    function setProfile(name, done) {
+        Proc.runCommand("powerControl.profile",
+            ["dot-power-ctl", "profile", name],
+            (stdout, ec) => {
+                if (ec === 0) root.refresh();
+                if (typeof done === "function") done(ec === 0, stdout);
             });
     }
 

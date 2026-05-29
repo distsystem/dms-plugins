@@ -32,7 +32,30 @@ PluginComponent {
         { label: "Perf",     stapm: 25, slow: 35, fast: 45 },
     ]
 
+    // platform_profile button labels — bilingual based on session locale.
+    // Falls back to the kernel-native name for any profile we don't know.
+    readonly property bool _isZhLocale: {
+        const lang = (Quickshell.env("LC_ALL") || Quickshell.env("LANG") || "").toLowerCase();
+        return lang.startsWith("zh");
+    }
+    readonly property var _profileLabels: _isZhLocale
+        ? { "quiet": "省电", "low-power": "省电", "balanced": "平衡", "performance": "性能" }
+        : { "quiet": "Quiet", "low-power": "Low Power", "balanced": "Balanced", "performance": "Performance" }
+    function profileLabel(name) { return _profileLabels[name] || name; }
+
     // Bar pill ----------------------------------------------------------------
+
+    // Bar pill text: percentage first (matches the built-in DMS battery widget
+    // ordering, so users can drop that widget without losing the at-a-glance
+    // capacity reading) followed by signed wattage. Falls back to wattage-only
+    // when capacity is unknown.
+    function _pillText() {
+        const w = PowerService.formatWatts(PowerService.battW);
+        if (PowerService.batCapacity > 0) {
+            return PowerService.batCapacity + "% · " + w;
+        }
+        return w;
+    }
 
     horizontalBarPill: Component {
         Row {
@@ -47,7 +70,7 @@ PluginComponent {
             }
 
             StyledText {
-                text: PowerService.formatWatts(PowerService.battW)
+                text: root._pillText()
                 font.pixelSize: Theme.fontSizeSmall
                 font.weight: Font.Medium
                 color: PowerService.chargeColor(Theme)
@@ -63,6 +86,15 @@ PluginComponent {
             DankIcon {
                 name: PowerService.chargeIcon()
                 size: Theme.fontSizeMedium
+                color: PowerService.chargeColor(Theme)
+                anchors.horizontalCenter: parent.horizontalCenter
+            }
+
+            StyledText {
+                text: PowerService.batCapacity > 0 ? (PowerService.batCapacity + "%") : ""
+                visible: text !== ""
+                font.pixelSize: Theme.fontSizeSmall
+                font.weight: Font.Medium
                 color: PowerService.chargeColor(Theme)
                 anchors.horizontalCenter: parent.horizontalCenter
             }
@@ -225,12 +257,88 @@ PluginComponent {
                     }
                 }
 
-                // Divider between observation and control.
+                // Divider between observation and control. Suppressed when
+                // neither control section has anything to render (rare; usually
+                // platform_profile is present even on non-AMD hosts).
                 Rectangle {
                     width: parent.width - Theme.spacingM * 2
                     height: 1
                     color: Theme.outline
                     opacity: 0.4
+                    visible: PowerService.supports || PowerService.profileChoices.length > 0
+                }
+
+                // Power profile selector — driven by kernel platform_profile via
+                // power-profiles-daemon (no sudo needed). Independent of AMD/ALIB
+                // support; any host with /sys/firmware/acpi/platform_profile lights
+                // it up.
+                Column {
+                    width: parent.width - Theme.spacingM * 2
+                    spacing: Theme.spacingS
+                    visible: PowerService.profileChoices.length > 0
+
+                    StyledText {
+                        text: root._isZhLocale ? "电源模式" : "Power profile"
+                        font.pixelSize: Theme.fontSizeMedium
+                        font.weight: Font.Medium
+                        color: Theme.surfaceText
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacingS
+
+                        Repeater {
+                            model: PowerService.profileChoices
+                            delegate: Rectangle {
+                                required property string modelData
+                                readonly property bool active: modelData === PowerService.profileCurrent
+                                width: (parent.width - Theme.spacingS * (PowerService.profileChoices.length - 1))
+                                    / PowerService.profileChoices.length
+                                height: 36
+                                radius: Theme.cornerRadius / 2
+                                color: active
+                                    ? Theme.primary
+                                    : (profMa.containsMouse
+                                        ? Theme.withAlpha(Theme.primary, 0.18)
+                                        : Theme.withAlpha(Theme.surfaceVariant, 0.55))
+                                border.color: active
+                                    ? Theme.primary
+                                    : Theme.withAlpha(Theme.primary, 0.3)
+                                border.width: 1
+
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: Theme.spacingXS
+
+                                    DankIcon {
+                                        name: "check"
+                                        size: Theme.fontSizeSmall
+                                        color: Theme.onPrimary || "white"
+                                        visible: parent.parent.active
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    StyledText {
+                                        text: root.profileLabel(modelData)
+                                        font.pixelSize: Theme.fontSizeMedium
+                                        color: parent.parent.active
+                                            ? (Theme.onPrimary || "white")
+                                            : Theme.surfaceText
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: profMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: !parent.active
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: PowerService.setProfile(parent.modelData, popout._ack)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // TDP control — present only when the backend says supports=true.
