@@ -1,6 +1,6 @@
 # miniGrafana
 
-Lightweight Grafana-style dashboard widget for DMS, sourced from VictoriaMetrics via [`metricsHub`](../metricsHub).
+Lightweight Grafana-style dashboard widget for DMS. Panels read over two paths: VictoriaMetrics via [`metricsHub`](../metricsHub) for history and trends, or the live local `DgopService` (realtime CPU/mem, ~3s) when a panel sets `"source": "dgop"`.
 
 ```
 ┌─── DankBar pill ───┐
@@ -100,6 +100,21 @@ Edits are picked up live — `FileView { watchChanges: true }` reloads on save.
 |------------|----------------------------------------------|--------------------|
 | `stat`     | Big reduced value + sparkline background     | `query_range` stream |
 | `list`     | Top-N rows, label + value                    | `query` (instant)  |
+
+### Data source (`source`)
+
+Each gauge/stat panel reads from one of two backends:
+
+| `source`         | Backend                          | Freshness | Identifies data with |
+|------------------|----------------------------------|-----------|----------------------|
+| (omitted) / `vm` | VictoriaMetrics via `metricsHub` | ~30s      | `query` (PromQL) + `window` + `step` |
+| `dgop`           | local `DgopService`              | ~3s       | `metric` + `field` (no PromQL)       |
+
+A `dgop` panel names what to read instead of a query — e.g. `"metric": "cpu", "field": "total"`. The same `unit` / `format` / `decimals` / `reduceFunc` / `max` / `color` apply; `window` / `step` are ignored. On gauges, `secondaryMetric` / `secondaryField` drive the secondary value the way `secondaryQuery` does on the VM path.
+
+`metric` / `field` options: `cpu` → `total` · `temperature` · `frequency`; `memory` → `used` · `usedMB` · `usedBytes` · `totalMB` · `totalBytes` · `swapUsedKB`.
+
+The shipped example puts the header CPU/Mem gauges on `dgop` (live) while keeping their "Plot in VMUI" action pointed at VM history — realtime up top, trend on drill-down. Needs `dgop` on `PATH`; if absent those gauges show `—`.
 
 ### Reduce functions (`reduceFunc`)
 

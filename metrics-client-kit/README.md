@@ -1,20 +1,22 @@
 # metrics-client-kit
 
-Thin QML helpers for DMS plugins that consume the [metricsHub](../metricsHub) bus.
+Thin QML helpers for DMS plugins that read metrics over two paths: the **grafana
+path** (time series from VictoriaMetrics via [metricsHub](../metricsHub) — history,
+trends, aggregation) and the **top path** (live machine stats off the DMS
+`DgopService` singleton — ~3s fresh, no scrape/query/rate lag).
 
 ```
-┌────────────── consumer plugin ───────────────┐
-│                                              │
-│   MetricsClient { id: metrics }              │
-│   Sparkline    { values: …; color: … }       │
-│   Format       { id: fmt }                   │
-│                                              │
-└──────────────────┬───────────────────────────┘
-                   │  setGlobalVar / globalVarChanged
-                   ▼
-            ┌─────────────┐
-            │ metricsHub  │ → VictoriaMetrics
-            └─────────────┘
+┌──────────────── consumer plugin ─────────────────┐
+│  MetricsClient { id: metrics }   ──  grafana path │
+│  DgopClient    { id: dgop }      ──  top path     │
+│  Sparkline { values }   ·   Format { id: fmt }    │
+└────────┬─────────────────────────────┬────────────┘
+         │ setGlobalVar bus             │ addRef + bind
+         ▼                              ▼
+   ┌─────────────┐                ┌──────────────┐
+   │ metricsHub  │ ──► VM         │ DgopService  │ ──► dgop
+   └─────────────┘                └──────────────┘
+    history · ~30s                  live · ~3s
 ```
 
 ## Vendoring
@@ -65,6 +67,28 @@ const token = metrics.subscribe({
 metrics.unsubscribe(token);
 ```
 
+### `DgopClient`
+
+Live local stats off the DMS `DgopService` singleton — the "top" path. API-compatible with `MetricsClient`, so consumers reduce/render the identical payload shape.
+
+```qml
+MK.DgopClient { id: dgop }
+
+const token = dgop.subscribe({ metric: "cpu", field: "total" }, function(payload) {
+    // payload.series = [{ labels:{}, values:[[ts, value]] }]  — single live point
+});
+dgop.unsubscribe(token);
+```
+
+`metric` selects the DgopService module kept sampled; `field` selects the scalar:
+
+| `metric`  | `field`                                                                  |
+|-----------|--------------------------------------------------------------------------|
+| `cpu`     | `total` (default) · `temperature` · `frequency`                          |
+| `memory`  | `used` (default, %) · `usedMB` · `usedBytes` · `totalMB` · `totalBytes` · `swapUsedKB` |
+
+DgopService is ref-counted: `subscribe` calls `addRef`, `unsubscribe` calls `removeRef`, and it only samples while something is subscribed. Requires `dgop` on `PATH`; when absent, `subscribe` emits `error: "dgop unavailable"` so the consumer can fall back to the VM path.
+
 ### `Sparkline`
 
 ```qml
@@ -91,3 +115,4 @@ StyledText { text: fmt.rate(reqsPerSec, "/s") }  // 4.32/s
 - The `requester` field on `MetricsClient` is mandatory for traceability — `metricsHub` logs it on errors.
 - Always `unsubscribe` when a delegate item is destroyed; the kit does not auto-clean. ListView delegate recycling means a forgotten subscription quietly leaves a Timer ticking on the Hub.
 - `console.log` is dropped (DMS sets `QT_LOGGING_RULES=*.debug=false`). Use `console.info` / `console.warn` / `console.error`.
+- Pick the path by question, not by metric: live "what is it right now" (CPU/mem gauges, dankbar pills) wants `DgopClient`; "how did it move / aggregate across targets / over time" wants `MetricsClient`. Sub-second realtime is neither path's job — drill down to `btop`.

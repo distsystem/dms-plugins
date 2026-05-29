@@ -29,7 +29,26 @@ PluginComponent {
         requester: "miniGrafana"
     }
 
+    // Local "top" path — live machine stats off DgopService, ~3s fresh, for
+    // panels that opt in with `source: "dgop"`. The VM "grafana" path stays the
+    // default (history / trends / aggregation, ~30s).
+    property MK.DgopClient dgopClient: MK.DgopClient {}
+
     property MK.Format fmt: MK.Format {}
+
+    // Route a metric subscription by `spec.source`: "dgop" → live DgopService,
+    // anything else → VM via metricsHub. The token's prefix lets
+    // unsubscribeMetric tell which client owns it.
+    function subscribeMetric(spec, callback) {
+        if (spec.source === "dgop")
+            return dgopClient.subscribe({ metric: spec.metric, field: spec.field }, callback);
+        return metricsClient.subscribe(
+            { query: spec.query, window: spec.window, step: spec.step }, callback);
+    }
+    function unsubscribeMetric(token) {
+        if (String(token).startsWith("dgop:")) dgopClient.unsubscribe(token);
+        else metricsClient.unsubscribe(token);
+    }
 
     // Parsed panels.json. Empty until FileView loads.
     property var dashboard: ({ window: 300, step: "30s", sections: [] })
@@ -622,16 +641,19 @@ PluginComponent {
         onSpecChanged: _resubscribe()
 
         function _unsubscribe() {
-            if (_subToken) { root.metricsClient.unsubscribe(_subToken); _subToken = ""; }
-            if (_secondarySubToken) { root.metricsClient.unsubscribe(_secondarySubToken); _secondarySubToken = ""; }
+            if (_subToken) { root.unsubscribeMetric(_subToken); _subToken = ""; }
+            if (_secondarySubToken) { root.unsubscribeMetric(_secondarySubToken); _secondarySubToken = ""; }
         }
         function _resubscribe() {
             _unsubscribe();
-            if (!spec || !spec.query) return;
+            const isDgop = spec.source === "dgop";
+            // dgop panels carry no PromQL `query`; gate on source first so they
+            // aren't dropped by the VM-path guard.
+            if (!isDgop && !spec.query) return;
             const win = spec.window || root.dashboard.window || 300;
             const step = spec.step || root.dashboard.step || "30s";
-            _subToken = root.metricsClient.subscribe(
-                { query: spec.query, window: win, step: step },
+            _subToken = root.subscribeMetric(
+                { source: spec.source, query: spec.query, metric: spec.metric, field: spec.field, window: win, step: step },
                 function(payload) {
                     if (payload.error) { gaugeUnit.currentValue = NaN; return; }
                     const s = payload.series || [];
@@ -639,9 +661,9 @@ PluginComponent {
                     gaugeUnit.currentValue = root.reduceSeries(s[0].values || [], spec.reduceFunc);
                 }
             );
-            if (spec.secondaryQuery) {
-                _secondarySubToken = root.metricsClient.subscribe(
-                    { query: spec.secondaryQuery, window: win, step: step },
+            if (spec.secondaryQuery || spec.secondaryMetric) {
+                _secondarySubToken = root.subscribeMetric(
+                    { source: spec.source, query: spec.secondaryQuery, metric: spec.secondaryMetric, field: spec.secondaryField, window: win, step: step },
                     function(payload) {
                         if (payload.error) { gaugeUnit.currentSecondaryValue = NaN; return; }
                         const s = payload.series || [];

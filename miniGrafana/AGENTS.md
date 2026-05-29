@@ -18,6 +18,7 @@ lib/metrics-client-kit -> ../../metrics-client-kit  (symlink)
 - `dashboard.sections[].panels[]` is fed to a `Repeater` inside the popout, each panel rendered as a `PanelCard`.
 - Each `PanelCard` owns its own subscription: `Component.onCompleted` subscribes through `MetricsClient`, `Component.onDestruction` unsubscribes. Since `metricsHub` deduplicates by `(query, window, step)`, multiple panels with the same query share one upstream fetcher.
 - `instant: true` panels (e.g. `topk` for list panels) use one-shot `query` instead of streaming `query_range` — `topk` is not meaningful as a streaming query because the membership changes per scrape.
+- Subscriptions go through `root.subscribeMetric(spec)` / `unsubscribeMetric(token)`, which route by `spec.source`: `"dgop"` → `DgopClient` (live `DgopService`, ~3s), anything else → `MetricsClient` (VM via metricsHub, ~30s). `DgopClient` reshapes the instantaneous scalar into the same `{series:[{values:[[ts,v]]}]}` payload, so reduce/gauge/sparkline rendering is source-agnostic. The token prefix (`dgop:`) tells `unsubscribeMetric` which client owns it.
 
 ## Design decisions
 
@@ -28,6 +29,8 @@ lib/metrics-client-kit -> ../../metrics-client-kit  (symlink)
 **Why two FileView instances.** The user-config FileView fires `onLoadFailed` when the file is missing on disk (very common at first install). The fallback FileView is its own `id: _examplePanels` so the primary one can stay armed for `watchChanges` on the user file — that way creating the user file later picks up live without a restart.
 
 **Why `Quickshell.env("XDG_CONFIG_HOME")` and not `StandardPaths`.** `StandardPaths` requires `import Qt.labs.platform` which is unavailable here without extra imports — `Quickshell.env` is already pulled in via `import Quickshell`.
+
+**Why route in the client kit, not in metricsHub.** `DgopService` is already a singleton with its own ref-counting, so a second dedup/poll layer in `metricsHub` would be redundant and would couple the hub to a DMS-internal service. `metricsHub` stays a pure VM query bus; the vm/dgop fork lives in `metrics-client-kit` (`DgopClient` + the `subscribeMetric` facade), which keeps reduce/gauge/sparkline rendering source-agnostic. The gotcha: the `if (!spec.query) return` guard in `GaugeUnit._resubscribe` checks `source === "dgop"` first, otherwise query-less dgop panels get silently dropped.
 
 ## Conventions inherited from the broader plugin ecosystem
 

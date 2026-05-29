@@ -29,10 +29,10 @@
     "headerGauges": [
         {
             "title": "CPU",
-            "query": "sum(rate(namedprocess_namegroup_cpu_seconds_total[1m])) * 100 / scalar(count(node_cpu_seconds_total{mode=\"idle\"}))",
+            "source": "dgop", "metric": "cpu", "field": "total",
             "unit": "%", "decimals": 0, "max": 100,
             "reduceFunc": "lastNotNull", "color": "primary",
-            "secondaryQuery": "avg(node_hwmon_temp_celsius)",
+            "secondaryMetric": "cpu", "secondaryField": "temperature",
             "secondaryUnit": "°C", "secondaryDecimals": 0,
             "actions": [
                 { "label": "Plot in VMUI", "icon": "open_in_new",
@@ -41,10 +41,10 @@
         },
         {
             "title": "Memory",
-            "query": "sum(namedprocess_namegroup_memory_bytes{memtype=\"resident\"}) / scalar(node_memory_MemTotal_bytes) * 100",
+            "source": "dgop", "metric": "memory", "field": "used",
             "unit": "%", "decimals": 0, "max": 100,
             "reduceFunc": "lastNotNull", "color": "primary",
-            "secondaryQuery": "sum(namedprocess_namegroup_memory_bytes{memtype=\"resident\"})",
+            "secondaryMetric": "memory", "secondaryField": "usedBytes",
             "secondaryFormat": "bytes",
             "actions": [
                 { "label": "Plot in VMUI", "icon": "open_in_new",
