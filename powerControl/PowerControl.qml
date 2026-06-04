@@ -49,16 +49,36 @@ PluginComponent {
 
     // Bar pill ----------------------------------------------------------------
 
-    // Bar pill text: percentage first (matches the built-in DMS battery widget
-    // ordering, so users can drop that widget without losing the at-a-glance
-    // capacity reading) followed by signed wattage. Falls back to wattage-only
-    // when capacity is unknown.
-    function _pillText() {
-        const w = PowerService.formatWatts(PowerService.battW);
-        if (PowerService.batCapacity > 0) {
-            return PowerService.batCapacity + "% · " + w;
+    // Pill font size mirrors the built-in CPU/RAM widgets (Theme.barTextSize)
+    // so the text tracks bar thickness / font-scale changes instead of freezing
+    // at a fixed size — and we leave weight at Theme.fontWeight to match them.
+    readonly property real _pillFontSize: Theme.barTextSize(barThickness, barConfig?.fontScale, barConfig?.maximizeWidgetText)
+
+    // Watts shown on the pill = source-side power, signed by charge direction:
+    //   discharging (battW < 0): −|battW| — battery feeds the whole system, so
+    //     the magnitude is exact total draw (display, SSD, peripherals included);
+    //   charging (battW > 0): +(battW + pkgW) — lower-bound estimate of adapter
+    //     output (charge rate + SoC draw); no real adapter sensor exists
+    //     (AC0 is on/off only), so it undercounts non-SoC loads by a few watts;
+    //   idle (battW ≈ 0): pkgW, unsigned (neither charging nor draining).
+    // "" when nothing reads.
+    function _pillWatts() {
+        if (PowerService.battW < -0.5) {
+            const out = Math.round(Math.abs(PowerService.battW));
+            return out > 0 ? "−" + out + "W" : "";
         }
-        return w;
+        const w = Math.round(PowerService.battW + PowerService.pkgW);
+        if (w <= 0)
+            return "";
+        return (PowerService.battW > 0.5 ? "+" : "") + w + "W";
+    }
+
+    // Bar pill text: capacity then the chosen watt figure, space-joined and
+    // compact — e.g. "78% 18W". Either half is dropped when unavailable; "—"
+    // when neither is present.
+    function _pillText() {
+        const cap = PowerService.batCapacity > 0 ? PowerService.batCapacity + "%" : "";
+        return [cap, root._pillWatts()].filter(s => s.length > 0).join(" ") || "—";
     }
 
     horizontalBarPill: Component {
@@ -75,8 +95,7 @@ PluginComponent {
 
             StyledText {
                 text: root._pillText()
-                font.pixelSize: Theme.fontSizeSmall
-                font.weight: Font.Medium
+                font.pixelSize: root._pillFontSize
                 color: PowerService.chargeColor(Theme)
                 anchors.verticalCenter: parent.verticalCenter
             }
@@ -97,16 +116,15 @@ PluginComponent {
             StyledText {
                 text: PowerService.batCapacity > 0 ? (PowerService.batCapacity + "%") : ""
                 visible: text !== ""
-                font.pixelSize: Theme.fontSizeSmall
-                font.weight: Font.Medium
+                font.pixelSize: root._pillFontSize
                 color: PowerService.chargeColor(Theme)
                 anchors.horizontalCenter: parent.horizontalCenter
             }
 
             StyledText {
-                text: PowerService.formatWatts(PowerService.battW)
-                font.pixelSize: Theme.fontSizeSmall
-                font.weight: Font.Medium
+                text: root._pillWatts()
+                visible: text !== ""
+                font.pixelSize: root._pillFontSize
                 color: PowerService.chargeColor(Theme)
                 anchors.horizontalCenter: parent.horizontalCenter
             }
