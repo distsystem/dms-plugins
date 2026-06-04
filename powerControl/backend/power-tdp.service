@@ -1,10 +1,10 @@
 [Unit]
-Description=dot AMD TDP daemon (ALIB persistence + post-wake reapply)
+Description=AMD TDP daemon (ALIB persistence + post-wake reapply)
 After=multi-user.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/dot-power-ctl daemon
+ExecStart=/usr/bin/power-ctl daemon
 Restart=on-failure
 RestartSec=5
 

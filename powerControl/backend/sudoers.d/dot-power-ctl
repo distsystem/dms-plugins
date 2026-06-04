@@ -1,7 +1,0 @@
-# Allow wheel members to drive dot-power-ctl set/reset without a sudo prompt.
-# The wrapper validates argv (three integers within the device range) before
-# writing the ALIB packet; only `set <int> <int> <int>` and `reset` are
-# whitelisted here. status / supports / monitor / daemon are read-only or
-# system-managed and never need sudo from the UI.
-%wheel ALL=(root) NOPASSWD: /usr/local/bin/dot-power-ctl set *
-%wheel ALL=(root) NOPASSWD: /usr/local/bin/dot-power-ctl reset

@@ -1,15 +1,15 @@
 pragma Singleton
 pragma ComponentBehavior: Bound
 /*
- * PowerService — observation + control wrapper around `dot-power-ctl`.
+ * PowerService — observation + control wrapper around `power-ctl`.
  *
- * The plugin talks to a single CLI contract: `dot-power-ctl status` returns a
+ * The plugin talks to a single CLI contract: `power-ctl status` returns a
  * JSON snapshot, `set/reset` mutate TDP, and `supports` is a one-shot
  * capability probe. All shell-outs go through DMS's debounced `Proc.runCommand`
  * so a frenzy of slider drags or popout refreshes coalesces to one fork.
  *
- * `set` and `reset` are routed through `sudo -n` — the amd-tdp module installs
- * a NOPASSWD rule scoped to those two argv forms, so no prompt is needed.
+ * `set`, `reset`, and `pstate` are routed through `sudo -n` — the installer
+ * lays down a NOPASSWD rule scoped to those argv forms, so no prompt is needed.
  */
 import QtQuick
 import Quickshell
@@ -29,6 +29,7 @@ Item {
     property int  batCapacity: 0    // 0..100
     property string batStatus: ""   // "Charging" | "Discharging" | "Not charging" | ...
     property string batName: ""     // BAT0 / BAT1
+    property real batHealth: 0      // 0..100; energy_full / energy_full_design. 0 = unknown
     property var currentTdp: null   // {stapm, slow, fast} or null when uncapped
     property var limits: ({         // device clamp from the CLI
         stapm: {min: 4, max: 120},
@@ -37,6 +38,8 @@ Item {
     })
     property string profileCurrent: ""        // /sys/firmware/acpi/platform_profile
     property var profileChoices: []           // platform_profile_choices (e.g. quiet/balanced/performance)
+    property string pstateCurrent: ""         // amd_pstate driver mode: active/guided/passive
+    property var pstateChoices: []            // fixed [active, guided, passive] on amd_pstate hosts; [] elsewhere
 
     // --- Polling cadence ----------------------------------------------------
     // 2s keeps the bar pill responsive without forking Python ten times a sec.
@@ -58,7 +61,7 @@ Item {
 
     function probeSupports() {
         Proc.runCommand("powerControl.supports",
-            ["dot-power-ctl", "supports"],
+            ["power-ctl", "supports"],
             (_stdout, ec) => {
                 root.supports = (ec === 0);
                 root.supportsProbed = true;
@@ -67,7 +70,7 @@ Item {
 
     function refresh() {
         Proc.runCommand("powerControl.status",
-            ["dot-power-ctl", "status"],
+            ["power-ctl", "status"],
             (stdout, ec) => {
                 if (ec !== 0 || !stdout) return;
                 let data;
@@ -80,6 +83,7 @@ Item {
                     root.batCapacity = data.battery.capacity || 0;
                     root.batStatus   = data.battery.status   || "";
                     root.batName     = data.battery.name     || "";
+                    root.batHealth   = (typeof data.battery.health === "number") ? data.battery.health : 0;
                 }
                 root.currentTdp = data.tdp || null;
                 if (data.limits) root.limits = data.limits;
@@ -90,20 +94,38 @@ Item {
                     root.profileCurrent = "";
                     root.profileChoices = [];
                 }
+                if (data.pstate) {
+                    root.pstateCurrent = data.pstate.current || "";
+                    root.pstateChoices = data.pstate.choices || [];
+                } else {
+                    root.pstateCurrent = "";
+                    root.pstateChoices = [];
+                }
             });
     }
 
     function setProfile(name, done) {
         Proc.runCommand("powerControl.profile",
-            ["dot-power-ctl", "profile", name],
+            ["power-ctl", "profile", name],
             (stdout, ec) => {
                 if (ec === 0) root.refresh();
                 if (typeof done === "function") done(ec === 0, stdout);
             });
     }
 
+    // amd_pstate driver mode — writes a root-only sysfs attr, so routed through
+    // `sudo -n` (NOPASSWD rule scoped to the three modes), unlike setProfile
+    // which ppd grants via polkit.
+    function setPstate(mode, done) {
+        const argv = ["sudo", "-n", "power-ctl", "pstate", mode];
+        Proc.runCommand("powerControl.pstate", argv, (stdout, ec) => {
+            if (ec === 0) root.refresh();
+            if (typeof done === "function") done(ec === 0, stdout);
+        });
+    }
+
     function setTdp(stapm, slow, fast, done) {
-        const argv = ["sudo", "-n", "dot-power-ctl", "set",
+        const argv = ["sudo", "-n", "power-ctl", "set",
                       String(stapm), String(slow), String(fast)];
         Proc.runCommand("powerControl.set", argv, (stdout, ec) => {
             if (ec === 0) root.refresh();
@@ -112,7 +134,7 @@ Item {
     }
 
     function resetTdp(done) {
-        const argv = ["sudo", "-n", "dot-power-ctl", "reset"];
+        const argv = ["sudo", "-n", "power-ctl", "reset"];
         Proc.runCommand("powerControl.reset", argv, (stdout, ec) => {
             if (ec === 0) root.refresh();
             if (typeof done === "function") done(ec === 0, stdout);

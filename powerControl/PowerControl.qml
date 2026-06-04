@@ -8,7 +8,7 @@
  * when PowerService.supports is true — a TDP control panel with one preset
  * row, three sliders bound to {stapm, slow, fast}, and Apply / Reset actions.
  *
- * Backend contract lives in `dot-power-ctl` (system/amd-tdp/ in dot). All
+ * Backend contract lives in `power-ctl` (powerControl/backend/). All
  * state and IPC go through the sibling `PowerService` singleton.
  */
 import QtQuick
@@ -21,7 +21,7 @@ PluginComponent {
     id: root
 
     popoutWidth: 420
-    popoutHeight: 480
+    popoutHeight: 540
 
     // TDP presets surfaced as quick-set buttons. Numbers track hhd-style
     // mobile-Ryzen profiles: ECO sits well under Quiet's stapm, PERF leaves
@@ -42,6 +42,10 @@ PluginComponent {
         ? { "quiet": "省电", "low-power": "省电", "balanced": "平衡", "performance": "性能" }
         : { "quiet": "Quiet", "low-power": "Low Power", "balanced": "Balanced", "performance": "Performance" }
     function profileLabel(name) { return _profileLabels[name] || name; }
+
+    // P-state driver mode is a kernel-level concept; the native term (Active /
+    // Guided / Passive) reads clearer than any translation, so just title-case.
+    function pstateLabel(name) { return name.charAt(0).toUpperCase() + name.slice(1); }
 
     // Bar pill ----------------------------------------------------------------
 
@@ -207,8 +211,12 @@ PluginComponent {
                         }
 
                         StyledText {
-                            text: PowerService.formatWatts(PowerService.battW)
-                                + " at the battery"
+                            text: {
+                                const w = PowerService.formatWatts(PowerService.battW);
+                                return PowerService.batHealth > 0
+                                    ? w + " · " + PowerService.batHealth + "% health"
+                                    : w + " at the battery";
+                            }
                             font.pixelSize: Theme.fontSizeSmall
                             color: Theme.surfaceVariantText
                         }
@@ -266,6 +274,7 @@ PluginComponent {
                     color: Theme.outline
                     opacity: 0.4
                     visible: PowerService.supports || PowerService.profileChoices.length > 0
+                        || PowerService.pstateChoices.length > 0
                 }
 
                 // Power profile selector — driven by kernel platform_profile via
@@ -335,6 +344,79 @@ PluginComponent {
                                     enabled: !parent.active
                                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                     onClicked: PowerService.setProfile(parent.modelData, popout._ack)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // CPU P-state driver mode — amd_pstate active/guided/passive.
+                // Orthogonal to the power profile above: ppd never touches the
+                // amd_pstate/status knob, so both selectors coexist. Runtime
+                // only — the kernel cmdline default reasserts on reboot.
+                Column {
+                    width: parent.width - Theme.spacingM * 2
+                    spacing: Theme.spacingS
+                    visible: PowerService.pstateChoices.length > 0
+
+                    StyledText {
+                        text: root._isZhLocale ? "P-state 模式" : "P-state mode"
+                        font.pixelSize: Theme.fontSizeMedium
+                        font.weight: Font.Medium
+                        color: Theme.surfaceText
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacingS
+
+                        Repeater {
+                            model: PowerService.pstateChoices
+                            delegate: Rectangle {
+                                required property string modelData
+                                readonly property bool active: modelData === PowerService.pstateCurrent
+                                width: (parent.width - Theme.spacingS * (PowerService.pstateChoices.length - 1))
+                                    / PowerService.pstateChoices.length
+                                height: 36
+                                radius: Theme.cornerRadius / 2
+                                color: active
+                                    ? Theme.primary
+                                    : (pstateMa.containsMouse
+                                        ? Theme.withAlpha(Theme.primary, 0.18)
+                                        : Theme.withAlpha(Theme.surfaceVariant, 0.55))
+                                border.color: active
+                                    ? Theme.primary
+                                    : Theme.withAlpha(Theme.primary, 0.3)
+                                border.width: 1
+
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: Theme.spacingXS
+
+                                    DankIcon {
+                                        name: "check"
+                                        size: Theme.fontSizeSmall
+                                        color: Theme.onPrimary || "white"
+                                        visible: parent.parent.active
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    StyledText {
+                                        text: root.pstateLabel(modelData)
+                                        font.pixelSize: Theme.fontSizeMedium
+                                        color: parent.parent.active
+                                            ? (Theme.onPrimary || "white")
+                                            : Theme.surfaceText
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: pstateMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: !parent.active
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: PowerService.setPstate(parent.modelData, popout._ack)
                                 }
                             }
                         }
@@ -566,7 +648,7 @@ PluginComponent {
                     StyledText {
                         width: parent.width
                         wrapMode: Text.WordWrap
-                        text: "dot-power-ctl reports no ACPI ALIB path. Observation-only mode; install the system/amd-tdp module on an AMD APU host to enable controls."
+                        text: "power-ctl reports no ACPI ALIB path. Observation-only mode; install the power-ctl package (makepkg -si in powerControl/backend) on an AMD APU host to enable controls."
                         font.pixelSize: Theme.fontSizeSmall
                         color: Theme.surfaceVariantText
                     }

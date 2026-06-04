@@ -18,7 +18,7 @@ Unified SaaS status widget for Statuspage-style pages such as Claude, GitHub, an
 
 ### [powerControl](./powerControl)
 
-DankBar pill showing live charge / discharge wattage; popout exposes AMD APU TDP control (STAPM / Slow PPT / Fast PPT) on hosts where `dot-power-ctl` reports support. The AMD ALIB reference backend ships under [powerControl/backend/](./powerControl/backend/) and lays itself down via `python3 powerControl/backend/install.py`. The plugin only speaks one CLI contract, so other power backends (Intel RAPL, ryzenadj, …) drop in without QML changes.
+DankBar pill showing live charge / discharge wattage; popout exposes AMD APU TDP control (STAPM / Slow PPT / Fast PPT) on hosts where `power-ctl` reports support. The AMD ALIB reference backend ships under [powerControl/backend/](./powerControl/backend/) as a pacman package (`cd powerControl/backend && makepkg -si`; remove with `pacman -R power-ctl`). The plugin only speaks one CLI contract, so other power backends (Intel RAPL, ryzenadj, …) drop in without QML changes.
 
 ### [metricsHub](./metricsHub)
 

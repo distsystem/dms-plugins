@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""dot-power-ctl: power readout + TDP / platform-profile control.
+"""power-ctl: power readout + TDP / platform-profile control.
 
 Stable CLI contract consumed by the powerControl DMS plugin (and any other
 client). Subcommands:
@@ -58,12 +58,14 @@ DEV_LIMITS: dict[str, DeviceLimit] = {
 
 # --- Paths ------------------------------------------------------------------
 
-STATE_PATH = pathlib.Path("/var/lib/dot-amd-tdp/state.json")
+STATE_PATH = pathlib.Path("/var/lib/amd-tdp/state.json")
 ACPI_CALL = "/proc/acpi/call"
 RAPL_ENERGY_PATH = "/sys/class/powercap/intel-rapl:0/energy_uj"  # rapl_msr exposes AMD here too
 WAKEUP_COUNT_PATH = "/sys/power/wakeup_count"
 PROFILE_PATH = pathlib.Path("/sys/firmware/acpi/platform_profile")
 PROFILE_CHOICES_PATH = pathlib.Path("/sys/firmware/acpi/platform_profile_choices")
+PSTATE_STATUS_PATH = pathlib.Path("/sys/devices/system/cpu/amd_pstate/status")
+PSTATE_MODES = ("active", "guided", "passive")  # fixed by the driver; no *_choices file
 LOOP_INTERVAL = 3
 WAKE_DELAY = 4
 
@@ -181,7 +183,12 @@ def _read_status() -> dict:
             magnitude = power_now / 1e6
             batt_w = -magnitude if status == "Discharging" else magnitude
             batt_w = round(batt_w, 2)
-        battery = {"name": bat.name, "status": status, "capacity": capacity}
+        # health = full-charge vs design capacity. energy_* (µWh) on this APU,
+        # charge_* (µAh) on others; either ratio gives the same wear percentage.
+        full = _read_int(bat / "energy_full") or _read_int(bat / "charge_full")
+        design = _read_int(bat / "energy_full_design") or _read_int(bat / "charge_full_design")
+        health = round(full / design * 100, 1) if full and design else None
+        battery = {"name": bat.name, "status": status, "capacity": capacity, "health": health}
 
     temp_path = _find_k10temp()
     tctl_c = None
@@ -193,6 +200,7 @@ def _read_status() -> dict:
     tdp = _load_state()
     limits = {name: {"min": lim.smin, "max": lim.smax} for name, lim in DEV_LIMITS.items()}
     profile = _read_profile()
+    pstate = _read_pstate()
 
     return {
         "pkg_w": pkg_w,
@@ -202,6 +210,7 @@ def _read_status() -> dict:
         "tdp": tdp,
         "limits": limits,
         "platform_profile": profile,
+        "pstate": pstate,
     }
 
 
@@ -224,6 +233,19 @@ def _read_profile() -> dict | None:
     return {"current": current, "choices": choices}
 
 
+def _read_pstate() -> dict | None:
+    """Read the amd_pstate driver mode. World-readable sysfs; the choice set is
+    fixed by the driver (no *_choices file), so the three modes are constant.
+    Returns None on hosts not running amd_pstate (Intel, acpi-cpufreq, …)."""
+    if not PSTATE_STATUS_PATH.is_file():
+        return None
+    try:
+        current = PSTATE_STATUS_PATH.read_text().strip()
+    except OSError:
+        return None
+    return {"current": current, "choices": list(PSTATE_MODES)}
+
+
 def cmd_status(_args) -> int:
     print(json.dumps(_read_status(), indent=2))
     return 0
@@ -232,7 +254,7 @@ def cmd_status(_args) -> int:
 def _notify_daemon() -> None:
     # tell the systemd daemon (if any) to re-read state.json + re-apply
     subprocess.run(
-        ["systemctl", "kill", "-s", "SIGHUP", "dot-tdp.service"],
+        ["systemctl", "kill", "-s", "SIGHUP", "power-tdp.service"],
         capture_output=True, check=False,
     )
 
@@ -294,6 +316,26 @@ def cmd_profile(args) -> int:
     except subprocess.CalledProcessError as exc:
         sys.exit(f"powerprofilesctl failed: {exc.stderr.strip() or exc.returncode}")
     print(json.dumps({"profile": target}))
+    return 0
+
+
+def cmd_pstate(args) -> int:
+    """Switch the amd_pstate driver mode (active/guided/passive) by writing the
+    single global /sys/.../amd_pstate/status attribute. Needs root, so the UI
+    routes this through `sudo -n` (NOPASSWD rule scoped to the three modes).
+    Orthogonal to platform_profile / ppd, which never touch this knob."""
+    mode = args.mode
+    if mode not in PSTATE_MODES:
+        sys.exit(f"pstate mode {mode!r} not in {list(PSTATE_MODES)}")
+    if not PSTATE_STATUS_PATH.is_file():
+        sys.exit("amd_pstate/status absent — kernel not on the amd_pstate driver")
+    try:
+        PSTATE_STATUS_PATH.write_text(mode + "\n")
+    except PermissionError:
+        sys.exit("permission denied writing amd_pstate/status — run via sudo")
+    except OSError as exc:
+        sys.exit(f"amd_pstate write failed: {exc}")
+    print(json.dumps({"pstate": mode}))
     return 0
 
 
@@ -391,7 +433,7 @@ def cmd_monitor(_args) -> int:
 # --- argparse ---------------------------------------------------------------
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="dot-power-ctl")
+    parser = argparse.ArgumentParser(prog="power-ctl")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("supports", help="exit 0 if AMD + acpi_call ready")
@@ -402,6 +444,9 @@ def main() -> int:
 
     p_profile = sub.add_parser("profile", help="switch platform profile via ppd")
     p_profile.add_argument("name", help="one of /sys/firmware/acpi/platform_profile_choices")
+
+    p_pstate = sub.add_parser("pstate", help="switch amd_pstate driver mode")
+    p_pstate.add_argument("mode", help="active | guided | passive")
 
     p_set = sub.add_parser("set", help="persist + apply TDP triple")
     p_set.add_argument("stapm", type=int)
@@ -415,6 +460,7 @@ def main() -> int:
         "set":      cmd_set,
         "reset":    cmd_reset,
         "profile":  cmd_profile,
+        "pstate":   cmd_pstate,
         "daemon":   cmd_daemon,
         "monitor":  cmd_monitor,
     }[args.cmd](args)

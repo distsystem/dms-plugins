@@ -1,0 +1,12 @@
+# Allow wheel members to drive power-ctl set/reset/pstate without a sudo
+# prompt. The wrapper validates argv before touching sysfs: `set <int int int>`
+# (three integers within the device range) writes the ALIB packet, and
+# `pstate <mode>` switches the amd_pstate driver mode — the three modes are
+# enumerated below rather than wildcarded, so sudo itself bounds the argument.
+# status / supports / monitor / daemon are read-only or system-managed and
+# never need sudo from the UI.
+%wheel ALL=(root) NOPASSWD: /usr/bin/power-ctl set *
+%wheel ALL=(root) NOPASSWD: /usr/bin/power-ctl reset
+%wheel ALL=(root) NOPASSWD: /usr/bin/power-ctl pstate active
+%wheel ALL=(root) NOPASSWD: /usr/bin/power-ctl pstate guided
+%wheel ALL=(root) NOPASSWD: /usr/bin/power-ctl pstate passive
