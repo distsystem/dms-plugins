@@ -1,0 +1,25 @@
+# Maintainer: rok <Madonna_Freemanvki@diplomats.com>
+pkgname=power-ctl
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Power readout and AMD APU TDP / platform-profile / amd_pstate control backend for the powerControl DMS plugin'
+arch=('any')
+url='https://github.com/distsystem/dms-plugins'
+license=('custom')
+depends=('python' 'acpi_call-dkms')
+optdepends=('power-profiles-daemon: platform_profile (power mode) switching')
+install="$pkgname.install"
+
+# Built in-tree from the files beside this PKGBUILD (not fetched), so there is
+# no source=() array: the CLI and the sudoers drop-in share the basename
+# `power-ctl`, which a flat source list cannot stage without a clash. package()
+# installs straight from $startdir instead.
+#
+# acpi_call.conf is intentionally NOT shipped: acpi_call-dkms already owns
+# /usr/lib/modules-load.d/acpi_call.conf, so the dependency boot-loads the
+# module — shipping our own copy collides on that exact path.
+package() {
+    install -Dm0755 "$startdir/power-ctl"           "$pkgdir/usr/bin/power-ctl"
+    install -Dm0644 "$startdir/power-tdp.service"   "$pkgdir/usr/lib/systemd/system/power-tdp.service"
+    install -Dm0440 "$startdir/sudoers.d/power-ctl" "$pkgdir/etc/sudoers.d/power-ctl"
+}

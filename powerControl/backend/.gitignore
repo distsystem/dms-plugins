@@ -1,0 +1,4 @@
+# makepkg build artifacts
+/src/
+/pkg/
+/*.pkg.tar.*

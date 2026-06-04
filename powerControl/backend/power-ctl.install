@@ -1,0 +1,19 @@
+# Enable the TDP-reapply daemon on install, stop it on removal. The daemon also
+# chmods RAPL energy_uj so the plugin can read pkg(W) without root.
+post_install() {
+    systemctl daemon-reload
+    systemctl enable --now power-tdp.service
+}
+
+post_upgrade() {
+    systemctl daemon-reload
+    systemctl try-restart power-tdp.service
+}
+
+pre_remove() {
+    systemctl disable --now power-tdp.service
+}
+
+post_remove() {
+    systemctl daemon-reload
+}
