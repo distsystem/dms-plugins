@@ -150,16 +150,27 @@ Item {
         return sign + abs.toFixed(1) + " W";
     }
 
+    // Capacity-to-icon ladder, tracking DMS's built-in BatteryService so the
+    // pill steps through the same icons as the stock battery widget;
+    // battery_alert (≤15%) is the one divergence, pairing with the error tint
+    // chargeColor() applies at the same cutoff.
+    function levelIcon(cap) {
+        if (cap >= 95) return "battery_full";
+        if (cap >= 85) return "battery_6_bar";
+        if (cap >= 70) return "battery_5_bar";
+        if (cap >= 55) return "battery_4_bar";
+        if (cap >= 40) return "battery_3_bar";
+        if (cap >= 25) return "battery_2_bar";
+        if (cap > 15)  return "battery_1_bar";
+        return "battery_alert";
+    }
+
+    // Charging shows the charge glyph; otherwise (discharging or idle, e.g. a
+    // charge-limited "Not charging" plateau) the icon reflects capacity rather
+    // than a generic full-looking battery_std.
     function chargeIcon() {
-        if (battW > 0.5)  return "battery_charging_full";
-        if (battW < -0.5) {
-            if (batCapacity > 80) return "battery_full";
-            if (batCapacity > 50) return "battery_5_bar";
-            if (batCapacity > 30) return "battery_3_bar";
-            if (batCapacity > 15) return "battery_2_bar";
-            return "battery_alert";
-        }
-        return "battery_std";
+        if (battW > 0.5) return "battery_charging_full";
+        return levelIcon(batCapacity);
     }
 
     function chargeColor(theme) {
