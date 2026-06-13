@@ -5,8 +5,8 @@ Stable CLI contract consumed by the powerControl DMS plugin (and any other
 client). Subcommands:
 
   supports         exit 0 iff AMD CPU + acpi_call kernel module both present
-  status           print JSON: pkg_w, batt_w, tctl_c, battery, tdp, limits,
-                   platform_profile
+  status           print JSON: pkg_w, batt_w, tctl_c, cpu_freq, battery, tdp,
+                   limits, platform_profile
   set S SLOW FAST  persist TDP to state.json + nudge daemon to re-apply
   reset            clear persisted TDP (daemon re-applies smax, i.e. no cap)
   profile NAME     switch platform profile (quiet/balanced/performance);
@@ -201,11 +201,13 @@ def _read_status() -> dict:
     limits = {name: {"min": lim.smin, "max": lim.smax} for name, lim in DEV_LIMITS.items()}
     profile = _read_profile()
     pstate = _read_pstate()
+    cpu_freq = _read_cpu_freq()
 
     return {
         "pkg_w": pkg_w,
         "batt_w": batt_w,
         "tctl_c": tctl_c,
+        "cpu_freq": cpu_freq,
         "battery": battery,
         "tdp": tdp,
         "limits": limits,
@@ -244,6 +246,22 @@ def _read_pstate() -> dict | None:
     except OSError:
         return None
     return {"current": current, "choices": list(PSTATE_MODES)}
+
+
+def _read_cpu_freq() -> dict | None:
+    """Mean + max current core frequency (MHz) across cpufreq policies.
+    scaling_cur_freq is kHz and, on amd_pstate/intel_pstate, reflects the
+    APERF/MPERF-measured frequency. World-readable, so no privilege needed.
+    Returns None on hosts without cpufreq."""
+    base = pathlib.Path("/sys/devices/system/cpu/cpufreq")
+    freqs = [khz for p in base.glob("policy*/scaling_cur_freq")
+             if (khz := _read_int(p)) is not None]
+    if not freqs:
+        return None
+    return {
+        "avg": round(sum(freqs) / len(freqs) / 1000),
+        "max": round(max(freqs) / 1000),
+    }
 
 
 def cmd_status(_args) -> int:

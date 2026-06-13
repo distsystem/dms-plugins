@@ -12,6 +12,7 @@ exposes AMD APU TDP control (STAPM / Slow PPT / Fast PPT) on supported hosts.
 │                            │
 │  Package   23.7 W          │
 │  Tctl      56 °C           │
+│  Clock     3.0/5.1 GHz     │
 │  ──────────────────────    │
 │  TDP cap   uncapped        │
 │  [Eco] [Balanced] [Perf] [Reset] │

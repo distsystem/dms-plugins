@@ -26,6 +26,8 @@ Item {
     property real battW: 0          // ±W; <0 = discharging
     property real pkgW: 0           // package power; 0 when RAPL is locked
     property real tctlC: 0          // CPU die (Tctl)
+    property real cpuFreqAvg: 0     // MHz; mean across cpufreq policies
+    property real cpuFreqMax: 0     // MHz; highest-boosting core
     property int  batCapacity: 0    // 0..100
     property string batStatus: ""   // "Charging" | "Discharging" | "Not charging" | ...
     property string batName: ""     // BAT0 / BAT1
@@ -79,6 +81,13 @@ Item {
                 root.battW = (typeof data.batt_w === "number") ? data.batt_w : 0;
                 root.pkgW  = (typeof data.pkg_w  === "number") ? data.pkg_w  : 0;
                 root.tctlC = (typeof data.tctl_c === "number") ? data.tctl_c : 0;
+                if (data.cpu_freq) {
+                    root.cpuFreqAvg = (typeof data.cpu_freq.avg === "number") ? data.cpu_freq.avg : 0;
+                    root.cpuFreqMax = (typeof data.cpu_freq.max === "number") ? data.cpu_freq.max : 0;
+                } else {
+                    root.cpuFreqAvg = 0;
+                    root.cpuFreqMax = 0;
+                }
                 if (data.battery) {
                     root.batCapacity = data.battery.capacity || 0;
                     root.batStatus   = data.battery.status   || "";
@@ -148,6 +157,12 @@ Item {
         const abs = Math.abs(w);
         const sign = w > 0 ? "+" : (w < 0 ? "−" : "");
         return sign + abs.toFixed(1) + " W";
+    }
+
+    // Mean / max core clock as "3.0 / 5.1 GHz". "—" when no cpufreq reading.
+    function formatCpuFreq() {
+        if (cpuFreqAvg <= 0) return "—";
+        return (cpuFreqAvg / 1000).toFixed(1) + " / " + (cpuFreqMax / 1000).toFixed(1) + " GHz";
     }
 
     // Capacity-to-icon ladder, tracking DMS's built-in BatteryService so the

@@ -281,6 +281,21 @@ PluginComponent {
                                  : Theme.surfaceText
                         }
                     }
+
+                    Column {
+                        spacing: 2
+                        StyledText {
+                            text: "Clock"
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
+                        }
+                        StyledText {
+                            text: PowerService.formatCpuFreq()
+                            font.pixelSize: Theme.fontSizeLarge
+                            font.weight: Font.Bold
+                            color: Theme.surfaceText
+                        }
+                    }
                 }
 
                 // Divider between observation and control. Suppressed when
